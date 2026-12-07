@@ -21,10 +21,10 @@ fn run(init: std.process.Init) !u8 {
         .help => try std.Io.File.stdout().writeStreamingAll(init.io, cli.usage),
         .version => try std.Io.File.stdout().writeStreamingAll(init.io, @import("versions").summary),
         .play => |opts| {
-            const data: [:0]const u8 = if (opts.console != .pico8) "" else opts.data_dir orelse blk: {
+            const data: [:0]const u8 = opts.data_dir orelse blk: {
                 const env = init.environ_map;
                 const base = env.get("XDG_DATA_HOME") orelse env.get("LOCALAPPDATA") orelse try std.fs.path.join(arena, &.{ env.get("HOME") orelse return error.NoDataDirectory, ".local", "share" });
-                break :blk try std.fs.path.joinZ(arena, &.{ base, "cartty", "pico8" });
+                break :blk try std.fs.path.joinZ(arena, &.{ base, "cartty", @tagName(opts.console) });
             };
             if (data.len != 0) try std.Io.Dir.cwd().createDirPath(init.io, data);
             var s: Session = .{ .io = init.io, .gpa = init.gpa, .opts = opts, .data_dir = data };

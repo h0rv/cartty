@@ -27,6 +27,10 @@ pub fn build(b: *std.Build) void {
     b.step("run", "Run a cartridge").dependOn(&run.step);
     const tests = b.step("test", "Run unit, cartridge and terminal protocol tests");
     tests.dependOn(&b.addRunArtifact(unit).step);
+    const tic_save = b.addExecutable(.{ .name = "tic_save_test", .root_module = b.createModule(.{ .target = target, .optimize = optimize }) });
+    tic_save.root_module.addCSourceFile(.{ .file = b.path("src/vm/tic/save_test.cpp"), .flags = &.{ "-std=c++17", "-fexceptions" } });
+    native_tic.link(tic_save);
+    tests.dependOn(&b.addRunArtifact(tic_save).step);
     if (target.result.os.tag == .windows) {
         for ([_][]const u8{ "tests/fixtures/pulse.p8", "tests/fixtures/pulse.tic" }) |path| {
             const smoke = b.addRunArtifact(exe);

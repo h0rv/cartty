@@ -1,6 +1,9 @@
 #include "bridge.h"
 #include "cartridge.h"
 #include "api.h"
+#include "tools.h"
+#include "ext/md5.h"
+#include "pmem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +15,9 @@
 
 typedef struct {
     tic80 *tic;
+    char *data_dir;
+    char save_name[33];
+    tic_persistent saved;
     size_t cursor, available;
     u64 epoch;
     int loaded, frame, exited;
@@ -50,6 +56,18 @@ static u64 frequency(void *unused) {
 #endif
 }
 
+static int flush_pmem(Backend *b) {
+    if (!b->loaded || !b->data_dir) return 1;
+    const tic_persistent *live = &((tic_mem *)b->tic)->ram->persistent;
+    if (!memcmp(&b->saved, live, sizeof(*live))) return 1;
+    if (!cartty_pmem_write(b->data_dir, b->save_name, live, sizeof(*live))) {
+        if (!b->error[0]) strcpy(b->error, "Unable to write TIC-80 persistent memory");
+        return 0;
+    }
+    b->saved = *live;
+    return 1;
+}
+
 static void close_vm(Backend *b) {
     if (!b->tic) return;
     owner = b;
@@ -58,15 +76,20 @@ static void close_vm(Backend *b) {
     b->tic = NULL;
 }
 void *cartty_tic_create(const char *data_dir) {
-    (void)data_dir;
-    return calloc(1, sizeof(Backend));
+    Backend *b = calloc(1, sizeof(*b));
+    if (b && data_dir && *data_dir) {
+        b->data_dir = malloc(strlen(data_dir) + 1);
+        if (!b->data_dir) { free(b); return NULL; }
+        strcpy(b->data_dir, data_dir);
+    }
+    return b;
 }
 int cartty_tic_load(void *handle, const unsigned char *bytes, size_t n, const char *path) {
-    (void)path;
+    (void)path; /* Moving or renaming a cart must not invalidate its save. */
     Backend *b = handle;
-    if (!b) return 0;
+    if (!b || !flush_pmem(b)) return 0;
     close_vm(b);
-    *b = (Backend){0};
+    *b = (Backend){.data_dir = b->data_dir};
     unsigned char *allocation = NULL;
     if (!cartty_tic_unpack(&bytes, &n, &allocation)) {
         strcpy(b->error, "Invalid or empty TIC-80 cartridge");
@@ -84,8 +107,23 @@ int cartty_tic_load(void *handle, const unsigned char *bytes, size_t n, const ch
     owner = b;
     tic80_load(b->tic, (void *)bytes, (s32)n);
     owner = NULL;
+    tic_mem *mem = (tic_mem *)b->tic;
+    if (!mem->cart.code.data[0]) strcpy(b->error, "TIC-80 cartridge has no code");
+    if (!b->error[0] && b->data_dir) {
+        /* Like Studio, hash the core's parsed saveid. Without one, identify
+           the unpacked cart, not bank0 alone (identical for code-only carts). */
+        MD5_CTX hash;
+        unsigned char digest[16];
+        MD5_Init(&hash);
+        if (mem->saveid[0]) MD5_Update(&hash, mem->saveid, strlen(mem->saveid));
+        else MD5_Update(&hash, bytes, n);
+        MD5_Final(digest, &hash);
+        tic_tool_buf2str(digest, sizeof(digest), b->save_name, false);
+        if (!cartty_pmem_read(b->data_dir, b->save_name, &b->saved, sizeof(b->saved)))
+            strcpy(b->error, "Unable to read TIC-80 persistent memory");
+        else mem->ram->persistent = b->saved;
+    }
     free(allocation);
-    if (!((tic_mem *)b->tic)->cart.code.data[0]) strcpy(b->error, "TIC-80 cartridge has no code");
     b->loaded = !b->error[0];
     b->epoch = clock_ticks();
     return b->loaded;
@@ -106,6 +144,7 @@ void cartty_tic_step(void *handle, unsigned buttons, int x, int y, unsigned mous
     tic80_tick(b->tic, in, counter, frequency);
     tic80_sound(b->tic);
     owner = NULL;
+    flush_pmem(b);
     b->frame = 1;
     b->cursor = 0;
     b->available = b->tic->samples.count;
@@ -132,5 +171,6 @@ size_t cartty_tic_audio(void *handle, short *out, size_t capacity) {
 const char *cartty_tic_error(void *handle) { return handle ? ((Backend *)handle)->error : "Missing TIC-80 backend"; }
 int cartty_tic_exited(void *handle) { return handle && ((Backend *)handle)->exited; }
 void cartty_tic_destroy(void *handle) {
-    if (handle) { close_vm(handle); free(handle); }
+    Backend *b = handle;
+    if (b) { flush_pmem(b); close_vm(b); free(b->data_dir); free(b); }
 }

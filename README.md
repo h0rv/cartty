@@ -73,6 +73,12 @@ This preview shows the pixels cartty sends to a terminal that supports Kitty gra
 - Use `--backend sixel` for pixel graphics in a terminal that supports Sixel.
 - Use `--backend compare` to see Kitty graphics, Sixel and half blocks side by side. Unsupported modes are labeled.
 
+## Saved games
+
+If a game has a save feature, use it as you would on the original console. Quit with Ctrl+Q and open the cartridge again to continue. Each game decides what to keep. Cartty cannot pause any game and resume it later at the exact same frame.
+
+PICO-8 games can save 64 numbers with `cartdata`, `dset`, and `dget`. TIC-80 games can save 256 numbers with `pmem`. Cartty keeps these saves separate from the cartridge file. On macOS and Linux, the default folders are `~/.local/share/cartty/pico8` and `~/.local/share/cartty/tic80`. If you set `XDG_DATA_HOME`, cartty uses that folder instead of `~/.local/share`. On Windows, the default is under `%LOCALAPPDATA%\cartty`. Use `--data-dir PATH` to choose another save folder.
+
 ## Controls
 
 - Use the arrow keys to move on either console.

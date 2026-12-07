@@ -28,6 +28,11 @@ def take_terminal() -> None:
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
+def take_terminal_ignoring_hup() -> None:
+    take_terminal()
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)  # Survives exec, like nohup.
+
+
 def supervise(args: list[str]) -> int:
     # macOS revokes the slave when its session leader exits. Keep the session
     # alive until cartty is reaped and we have checked the actual slave modes.
@@ -49,10 +54,15 @@ class PtySmoke(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.master, self.slave = pty.openpty()
-        self.addCleanup(os.close, self.master)
+        self.addCleanup(self.close_master)
         self.addCleanup(os.close, self.slave)
         self.resize(24, 80)
         self.pending = bytearray()
+
+    def close_master(self) -> None:
+        if self.master != -1:
+            os.close(self.master)
+            self.master = -1
 
     def resize(self, rows: int, cols: int, xpixel: int = 0, ypixel: int = 0) -> None:
         # The kernel also delivers SIGWINCH to the foreground process group.
@@ -69,18 +79,20 @@ class PtySmoke(unittest.TestCase):
         fixture: str = "pulse",
         auto: bool = False,
         kitty: bool = False,
+        ignore_hup: bool = False,
+        supervised: bool = True,
+        audio: bool = False,
     ) -> Path:
         self.fixture = ROOT / "tests/fixtures" / f"{fixture}.{suffix}"
         cart = self.home / self.fixture.name
         shutil.copyfile(self.fixture, cart)
+        supervisor = [sys.executable, Path(__file__).resolve(), "--supervise"]
         self.proc = subprocess.Popen(
             [
-                sys.executable,
-                Path(__file__).resolve(),
-                "--supervise",
+                *(supervisor if supervised else []),
                 BINARY,
                 *([] if auto else ["--backend", "halfblock"]),
-                "--no-audio",
+                *([] if audio else ["--no-audio"]),
                 "--hud",
                 "--data-dir",
                 self.home,
@@ -90,7 +102,7 @@ class PtySmoke(unittest.TestCase):
             stdin=self.slave,
             stdout=self.slave,
             stderr=self.slave,
-            preexec_fn=take_terminal,
+            preexec_fn=take_terminal_ignoring_hup if ignore_hup else take_terminal,
             cwd=self.home,
             env={**os.environ, "TERM": "xterm-256color", "HOME": str(self.home)},
         )
@@ -174,6 +186,19 @@ class PtySmoke(unittest.TestCase):
         self.expect(b"2;0;228;54")
         os.write(self.master, b"\x11")
         self.restored()
+
+    def test_inherited_ignored_sighup_restores_terminal(self) -> None:
+        self.launch("p8", ignore_hup=True)
+        os.kill(int((self.home / "cartty.pid").read_text()), signal.SIGHUP)
+        self.restored()
+
+    def test_master_close_with_audio_terminates_cartty(self) -> None:
+        # Wait on cartty itself. A session supervisor could die on hangup while
+        # cartty remained stuck shutting down audio with no terminal attached.
+        self.launch("p8", supervised=False, audio=True, ignore_hup=True)
+        self.assertIsNone(self.proc.poll())
+        self.close_master()
+        self.proc.wait(timeout=5)  # A disconnected slave may return an I/O error.
 
     def test_tic_watch_recovers_sigterm(self) -> None:
         cart = self.launch("tic", "--watch")

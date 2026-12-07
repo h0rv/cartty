@@ -272,14 +272,19 @@ const Signals = if (windows) struct {
         _ = SetConsoleCtrlHandler(ctrl, .FALSE);
     }
 } else struct {
+    hup: std.posix.Sigaction = undefined,
     int: std.posix.Sigaction = undefined,
     term: std.posix.Sigaction = undefined,
     fn install(self: *@This()) !void {
         const action: std.posix.Sigaction = .{ .handler = .{ .handler = caught }, .mask = if (builtin.os.tag == .macos) 0 else std.posix.sigemptyset(), .flags = 0 };
+        // Shells may launch us with hangups ignored. Close the audio device
+        // and leave the game loop when the controlling terminal goes away.
+        std.posix.sigaction(.HUP, &action, &self.hup);
         std.posix.sigaction(.INT, &action, &self.int);
         std.posix.sigaction(.TERM, &action, &self.term);
     }
     fn restore(self: *@This()) void {
+        std.posix.sigaction(.HUP, &self.hup, null);
         std.posix.sigaction(.INT, &self.int, null);
         std.posix.sigaction(.TERM, &self.term, null);
     }

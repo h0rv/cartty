@@ -40,6 +40,50 @@ check_frames "$here/fixtures/pulse.tic"
 cp "$here/fixtures/pulse.p8" "$tmp/untyped"
 check_frames --console pico8 "$tmp/untyped"
 
+# Write both ends of the 64-slot PICO-8 save area, then read them back
+# from a fresh process and a differently named cartridge with the same ID.
+cat >"$tmp/writer.p8" <<'CART'
+pico-8 cartridge // http://www.pico-8.com
+version 42
+__lua__
+function _init()
+ cartdata('cartty_roundtrip')
+ dset(0,12.5)
+ dset(63,-7)
+end
+CART
+cat >"$tmp/reader.p8" <<'CART'
+pico-8 cartridge // http://www.pico-8.com
+version 42
+__lua__
+function _init()
+ cartdata('cartty_roundtrip')
+ saved=dget(0)==12.5 and dget(63)==-7
+ t=0
+end
+function _draw()
+ if saved then t=(t+1)%2 end
+ cls(t)
+end
+CART
+run 0 --data-dir "$tmp/saves" --headless-frames 1 "$tmp/writer.p8"
+run 0 --data-dir "$tmp/saves" --headless-frames 10 "$tmp/reader.p8"
+grep -Eq 'changed_frames=([2-9]|10) ' "$tmp/log"
+run 0 --data-dir "$tmp/empty" --headless-frames 10 "$tmp/reader.p8"
+grep -q 'changed_frames=1 ' "$tmp/log"
+
+# One TIC code chunk. A fresh save exits on frame one; a restored save runs on.
+code='-- saveid: cartty_roundtrip
+function TIC() if pmem(255)==0 then pmem(255,1234) exit() else assert(pmem(255)==1234) end end'
+size=$(printf '%03o' "${#code}")
+printf '%b%s' "\005\\$size\000\000" "$code" >"$tmp/save.tic"
+run 0 --data-dir "$tmp/saves" --headless-frames 3 "$tmp/save.tic"
+grep -q '^frames=1 ' "$tmp/log"
+run 0 --data-dir "$tmp/saves" --headless-frames 3 "$tmp/save.tic"
+grep -q '^frames=3 ' "$tmp/log"
+run 0 --data-dir "$tmp/empty" --headless-frames 3 "$tmp/save.tic"
+grep -q '^frames=1 ' "$tmp/log"
+
 run 1 --headless-frames 60
 run 1 --headless-frames invalid "$here/fixtures/pulse.tic"
 run 1 --headless-frames 1 --console unknown "$here/fixtures/pulse.tic"

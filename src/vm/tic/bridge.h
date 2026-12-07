@@ -4,6 +4,7 @@
 extern "C" {
 #endif
 
+/* UTF-8 save directory. NULL or an empty string disables disk persistence. */
 void *cartty_tic_create(const char *data_dir);
 int cartty_tic_load(void *, const unsigned char *, size_t, const char *path);
 /* Bits 0..8: left, right, up, down, A, B, X, Y, Return. Mouse: L/R/M. */

@@ -30,7 +30,7 @@ The default build includes Lua, Fennel, MoonScript, YueScript, QuickJS, Wren, an
 
 Include `bridge.h`. Keep all calls on the main thread. Use one active game at a time because some upstream runtimes share state.
 
-1. Call `cartty_tic_create(data_dir)` and check for NULL. The path is reserved. TIC persistent memory stays in the VM and is not written to disk.
+1. Call `cartty_tic_create(data_dir)` and check for NULL. Pass a save directory to keep `pmem` between sessions. A null or empty path keeps it in memory only. Set the cartridge's `saveid` to keep the same save across edits. Without a `saveid`, cartty identifies the game by its cartridge contents, not its filename.
 2. Call `cartty_tic_load(vm, bytes, length, path)`. It returns 1 if the cartridge was accepted. You may release the bytes immediately. The bridge detects `.tic` and `.tic.png` by content and replaces the previous VM on every load. TIC-80 compiles the script on its first tick, not during load.
 3. Call `cartty_tic_step(vm, buttons, x, y, mouse)` at 60 Hz. The button bits from 0 through 8 are left, right, up, down, A, B, X, Y, and Return. Mouse bits from 0 through 2 are left, right, and middle. Coordinates refer to the visible 240 by 136 screen.
 4. After each tick, check `cartty_tic_error(vm)` for a nonempty string and `cartty_tic_exited(vm)` for a clean exit. Both remain set until reload. Copy error text if you need it after reload or destroy.

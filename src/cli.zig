@@ -11,7 +11,7 @@ pub const usage =
     \\  --watch                     Reload when the cartridge changes
     \\  --no-audio                  Play silently
     \\  --hud / --no-hud            Show or hide the status row
-    \\  --data-dir PATH             Override PICO-8 persistent data location
+    \\  --data-dir PATH             Override the cartridge save directory
     \\  --headless-frames N         Run without a terminal or audio device
     \\  --version
     \\  --help
