@@ -1,0 +1,14 @@
+.{
+    .name = .cartty_vt_tests,
+    .fingerprint = 0xda68edac3e326849,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .ghostty = .{
+            .url = "git+https://github.com/ghostty-org/ghostty#573c4a21e02311ae87844af26b6a7a179f82858e",
+            .hash = "ghostty-1.4.1-dev-5UdBCxbdqAWvTbEDu8LHIX61u3JHpYit3s8zjCphO4mh",
+        },
+        .vaxis = .{ .path = "../vaxis" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon" },
+}

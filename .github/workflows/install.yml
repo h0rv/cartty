@@ -1,0 +1,41 @@
+name: Test installers
+on:
+  push:
+    paths:
+      - site/install.*
+      - tests/test-install.*
+      - .github/workflows/install.yml
+  pull_request:
+    paths:
+      - site/install.*
+      - tests/test-install.*
+      - .github/workflows/install.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/test-install.sh
+      - if: github.event_name == 'workflow_dispatch'
+        name: Install and run the published release
+        run: |
+          curl -fsSL https://horv.co/cartty/install.sh | CARTTY_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          "$RUNNER_TEMP/bin/cartty" --version
+          "$RUNNER_TEMP/bin/cartty" --headless-frames 60 tests/fixtures/pulse.p8
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./tests/test-install.ps1
+      - if: github.event_name == 'workflow_dispatch'
+        name: Install and run the published release
+        run: |
+          $env:CARTTY_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'bin'
+          irm https://horv.co/cartty/install.ps1 | iex
+          cartty --version
+          cartty --headless-frames 60 tests/fixtures/pulse.tic

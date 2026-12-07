@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ !github.event.deleted }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            archive: cartty-darwin-arm64.tar.gz
+            machine: arm64
+          - runner: macos-15-intel
+            archive: cartty-darwin-x86_64.tar.gz
+            machine: x86_64
+          - runner: ubuntu-24.04
+            archive: cartty-linux-x86_64.tar.gz
+            machine: Advanced Micro Devices X86-64
+          - runner: ubuntu-24.04-arm
+            archive: cartty-linux-arm64.tar.gz
+            machine: AArch64
+          - runner: windows-2025
+            archive: cartty-windows-x86_64.zip
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCHIVE: ${{ matrix.archive }}
+      MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@v3
+      - run: mise run setup
+      - name: Build for the platform, not the runner's CPU
+        env:
+          CFLAGS: -mcpu=baseline
+          CXXFLAGS: -mcpu=baseline
+        run: mise exec -- zig build -Doptimize=ReleaseFast -Dcpu=baseline
+      - name: Run on a generic x86-64 CPU
+        if: matrix.runner == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y qemu-user
+          qemu-x86_64 -cpu qemu64 zig-out/bin/cartty --version
+          for cart in tests/fixtures/pulse.p8 tests/fixtures/pulse.tic; do
+            qemu-x86_64 -cpu qemu64 zig-out/bin/cartty --headless-frames 2 "$cart"
+          done
+      - name: Smoke test version and both cartridge formats
+        shell: bash
+        run: |
+          bin=zig-out/bin/cartty${{ runner.os == 'Windows' && '.exe' || '' }}
+          version=$("$bin" --version)
+          [[ $version == "cartty ${GITHUB_REF_NAME#v} | "* ]]
+          sh tests/smoke.sh "$bin"
+      - name: Verify architecture and package Unix executable
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: zig-out/bin
+        run: |
+          if [[ $RUNNER_OS == macOS ]]; then
+            actual=$(lipo -archs cartty)
+          else
+            actual=$(LC_ALL=C readelf -h cartty | awk -F ': *' '/Machine:/ {print $2}')
+          fi
+          echo "Expected $MACHINE, found $actual"
+          [[ $actual == "$MACHINE" ]]
+          tar -czf "$GITHUB_WORKSPACE/$ARCHIVE" cartty
+      - name: Verify PE architecture and package Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: zig-out/bin
+        run: |
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path cartty.exe).Path)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt32($bytes, $pe) -ne 0x4550 -or
+              [BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) {
+            throw 'Expected an AMD64 PE executable'
+          }
+          Compress-Archive -LiteralPath cartty.exe -DestinationPath "$env:GITHUB_WORKSPACE/$env:ARCHIVE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cartty-*
+          path: dist
+          merge-multiple: true
+      - name: Publish archives and checksums
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists for $TAG" >&2
+            exit 1
+          fi
+          archives=(cartty-darwin-{arm64,x86_64}.tar.gz cartty-linux-{arm64,x86_64}.tar.gz cartty-windows-x86_64.zip)
+          sha256sum "${archives[@]}" > SHA256SUMS
+          gh release create "$TAG" --verify-tag --latest --title "cartty $TAG" --notes 'Install cartty from https://horv.co/cartty/ or download the binary for your platform below.' "${archives[@]}" SHA256SUMS

@@ -1,0 +1,3 @@
+[submodule "deps/tic80"]
+	path = deps/tic80
+	url = https://github.com/nesbox/TIC-80

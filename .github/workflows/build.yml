@@ -1,0 +1,25 @@
+name: Native builds
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  cartty:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v3
+      - run: mise run setup
+      - run: mise run build
+      - run: mise run test
+      - if: runner.os != 'Windows'
+        run: python3 tests/pty_smoke.py
+      - run: mise run release
+      - name: Play both cartridge formats in the release build
+        shell: bash
+        run: sh tests/smoke.sh zig-out/bin/cartty${{ runner.os == 'Windows' && '.exe' || '' }}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cartty · Fantasy console cartridge player for the terminal</title>
+  <meta name="description" content="Play PICO-8 and TIC-80 cartridges in your terminal.">
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="48" height="48">cartty</a>
+    <a href="https://github.com/h0rv/cartty">GitHub repository</a>
+  </header>
+  <main>
+    <h1>Play PICO-8 and TIC-80 cartridges in your terminal.</h1>
+    <figure>
+      <a href="assets/moon-mail-cli.gif" aria-label="Open the full Moon Mail recording">
+        <picture>
+          <source media="(prefers-reduced-motion: reduce)" srcset="moon-mail.png">
+          <img src="assets/moon-mail-cli.gif" alt="Moon Mail running beside the terminal commands used to edit the cartridge." width="1088" height="560">
+        </picture>
+      </a>
+    </figure>
+    <h2>Install cartty</h2>
+    <p>macOS or Linux:</p>
+    <pre><code>curl -fsSL https://horv.co/cartty/install.sh | sh</code></pre>
+    <p>Windows PowerShell:</p>
+    <pre><code>irm https://horv.co/cartty/install.ps1 | iex</code></pre>
+    <p>You can also <a href="https://github.com/h0rv/cartty/releases/latest">download the binary</a>.</p>
+    <h2>Play a cartridge</h2>
+    <pre><code><span>cartty</span> game.p8</code></pre>
+    <p>Press <kbd>Ctrl</kbd>+<kbd>Q</kbd> to quit.</p>
+  </main>
+  <footer><a href="https://github.com/h0rv/cartty#controls">Controls</a><a href="https://github.com/h0rv/cartty#display-modes">Display modes</a><a href="https://github.com/h0rv/cartty/blob/main/examples/moon-mail.p8">Moon Mail source</a></footer>
+</body>
+</html>

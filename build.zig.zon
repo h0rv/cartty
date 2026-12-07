@@ -1,0 +1,8 @@
+.{
+    .name = .cartty,
+    .version = "0.1.0",
+    .fingerprint = 0x6bb45f5b79176380,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .vaxis = .{ .path = "deps/vaxis" } },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "deps", "tests", "tools", "docs", "assets", "examples", "README.md", "mise.toml" },
+}

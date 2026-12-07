@@ -1,0 +1,20 @@
+[tools]
+zig = "0.17.1"
+cmake = "4.1.2"
+ninja = "1.13.1"
+
+[tasks.setup]
+description = "Check out the pinned TIC-80 core and its language libraries"
+run = [
+  "git submodule update --init --depth 1 -- deps/tic80",
+  "git -C deps/tic80 submodule update --init --depth 1 --jobs 8 -- vendor/blip-buf vendor/giflib vendor/libpng vendor/zlib vendor/lua vendor/lpeg vendor/moonscript vendor/yuescript vendor/quickjs vendor/wren vendor/wasm3 vendor/dirent vendor/dlfcn",
+]
+
+[tasks.release]
+run = "zig build -Doptimize=ReleaseFast"
+
+[tasks.build]
+run = "zig build"
+
+[tasks.test]
+run = "zig build test"
