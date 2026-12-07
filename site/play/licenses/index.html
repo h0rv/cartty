@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cartty browser player: licenses and source</title>
+<h1>Browser player licenses</h1>
+<p>Keep these notices and the TIC relinking kit with redistributions of the corresponding player files. These licenses cover the components named below, not the games you load.</p>
+<h2>TIC backend</h2>
+<p><code>tic.mjs</code> and <code>tic.wasm</code> use the <a href="https://github.com/nesbox/TIC-80/tree/b3dbd597eecfe6742f64001c2fe5ba6c1afe55d9">TIC-80 v1.4.1 headless core</a> with Lua. They do not include TIC Studio or the optional language runtimes.</p>
+<ul>
+<li><a href="tic80.txt">TIC-80 (MIT)</a> and <a href="tic-Lua.txt">Lua (MIT)</a>.</li>
+<li><a href="libpng.txt">libpng</a>, <a href="zlib.txt">zlib</a>, <a href="giflib.txt">GIFLIB</a> (including <a href="openbsd.txt">OpenBSD reallocarray attribution</a>, MIT), and <a href="msf-gif.txt">msf_gif</a>.</li>
+<li><a href="libretro.txt">libretro common headers</a>, <a href="md5.txt">Openwall MD5</a>, and <a href="kissfft.txt">KISS FFT</a>.</li>
+</ul>
+<h3>blip_buf: source and relinking</h3>
+<p>The TIC module statically links blip_buf, Copyright © 2003–2009 Shay Green, under the <a href="blip-buf-LGPL.txt">GNU Lesser General Public License v2.1 or later</a>. Cartty changed the sample scaling in its high-pass filter to avoid a signed left shift. You may modify the library, relink the player for your own use, and reverse engineer the work to debug those modifications.</p>
+<p><a href="tic-relink.tar.gz" download>Download the corresponding source and relinking kit</a> (for this exact binary). It contains the modified blip_buf source, headers, upstream build files and license, the other engine objects as LLVM bitcode in <code>engine.a</code>, and the link script. No cartty checkout is required. To use it:</p>
+<ol><li>Extract the archive and enter <code>tic-relink/</code>.</li><li>Edit <code>blip-buf/blip_buf.c</code> or its header as desired. Activate <a href="https://github.com/emscripten-core/emsdk">Emscripten SDK</a> 6.0.13 and run <code>sh relink.sh</code>.</li><li>Copy the resulting <code>tic.mjs</code> and <code>tic.wasm</code> over the originals in your own copy of the player and serve it over HTTP.</li></ol>
+<h2>PICO backend</h2>
+<p><code>pico.mjs</code> and <code>pico.wasm</code> use cartty’s modified <a href="https://github.com/jtothebell/fake-08/tree/814991a2571ad3970e386cef48f3b148aa1c27b9">FAKE-08</a>, not the official PICO-8 runtime. FAKE-08 is not affiliated with Lexaloffle Software.</p>
+<ul><li><a href="fake08.txt">FAKE-08 notices and licenses</a>, including Zepto 8 (WTFPL v2). Sam Hocevar contributed graphics, audio, and fixed-point code (© 2016–2024).</li>
+<li><a href="https://github.com/jtothebell/z8lua/tree/e6928578d46b61fd5ea30cfcf547e855a30a0553">z8lua</a>, <a href="z8lua-Lua.txt">Lua</a>, <a href="eris.txt">Eris</a>, and <a href="lodepng.txt">LodePNG</a>.</li>
+<li><a href="tac08.txt">tac08</a>, <a href="utf8-util.txt">utf8-util</a>, <a href="picolove.txt">PicoLove</a> (modified Lua functions), and <a href="ps4-p8.txt">PS4-P8</a> (modified save-state code). The PICO-8 font and palette are by Lexaloffle Software (<a href="CC0.txt">CC0</a>).</li></ul>
+<h3>Adapted Stack Overflow code</h3>
+<p>The following adapted portions retain their attribution and share-alike licenses. Links lead to the original answers and revision histories.</p>
+<ul><li><code>Graphics::oval</code> and <code>ovalfill</code> adapt the ellipse drawing code in <a href="https://stackoverflow.com/a/8448181">Michael Dorgan’s answer</a>, which credits Michael Abrash. FAKE-08 changed coordinate handling, drawing, and filling. <a href="CC-BY-SA-3.0.txt">CC BY-SA 3.0</a>.</li>
+<li><code>getDirectory</code> adapts <a href="https://stackoverflow.com/a/8518855">sehe’s directory-name helper</a> under <a href="CC-BY-SA-3.0.txt">CC BY-SA 3.0</a>.</li>
+<li><code>HexToBytes</code> adapts <a href="https://stackoverflow.com/a/30606613">Chris Vasselli’s hex conversion</a> with newline filtering and unsigned bytes. <code>get_file_buffer</code> adapts the stream-iterator example in <a href="https://stackoverflow.com/a/5420568">Björn Pollex’s binary file answer</a>. <a href="CC-BY-SA-4.0.txt">CC BY-SA 4.0</a>.</li></ul>
+<h2>Runtime libraries shared by both builds</h2>
+<ul><li><a href="emscripten.txt">Emscripten and Node.js path helpers</a> (<a href="emscripten-authors.txt">authors</a>); emmalloc © 2018 The Emscripten Authors, under the same Emscripten terms.</li>
+<li><a href="musl.txt">musl libc</a> and <a href="musl-file-notices.txt">individual math, sorting and regex notices</a>.</li>
+<li>LLVM runtime notices: <a href="llvm-compiler-rt.txt">compiler-rt</a>, <a href="llvm-libcxx.txt">libc++</a>, <a href="llvm-libcxxabi.txt">libc++abi</a>, <a href="llvm-libunwind.txt">libunwind</a>, <a href="llvm-llvm-libc.txt">LLVM libc</a>.</li></ul>
+<h2>Terminal display</h2>
+<ul><li><a href="../ghostty-web.LICENSE">ghostty-web</a></li><li><a href="../ghostty-vt.LICENSE">ghostty-vt</a></li></ul>
+</html>

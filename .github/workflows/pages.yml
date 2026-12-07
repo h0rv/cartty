@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - site/**
+      - web/**
       - assets/logo.svg
       - assets/moon-mail-cli.gif
       - .github/workflows/pages.yml
@@ -27,6 +28,19 @@ jobs:
           mkdir -p _site/assets
           cp site/index.html site/style.css site/moon-mail.png site/install.sh site/install.ps1 _site/
           cp assets/logo.svg assets/moon-mail-cli.gif _site/assets/
+          cp -R site/play _site/play
+          rm -f _site/play/*.test.mjs
+      - name: Test the assembled player in Chrome
+        env:
+          CHROME: /usr/bin/google-chrome
+          PLAYER_URL: http://127.0.0.1:8787/play/
+        run: |
+          npm ci --prefix web --ignore-scripts
+          python3 -m http.server 8787 --bind 127.0.0.1 --directory _site &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 5 --retry-connrefused -fsS "$PLAYER_URL" >/dev/null
+          npm test --prefix web
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8"><title>PICO WebAssembly smoke test</title>
+<pre id="result">Running…</pre>
+<script type="module">
+// Serve the repository root, then open /web/pico-smoke.html in a browser.
+const result = document.querySelector('#result');
+function check(value, message) { if (!value) throw Error(message); }
+try {
+  const {default: createModule} = await import('../site/play/pico.mjs');
+  const cart = lua => new TextEncoder().encode(`pico-8 cartridge // http://www.pico-8.com\nversion 42\n__lua__\n${lua}\n`);
+  let save;
+  for (let cycle = 0; cycle < 2; cycle++) {
+    const m = await createModule();
+    m.FS.mkdir('/saves');
+    const path = '/saves/smoke.p8d.txt';
+    if (save) m.FS.writeFile(path, save);
+    const player = m.cwrap('cartty_pico_create', 'number', ['string'])('/saves');
+    check(player, 'create');
+    const error = m.cwrap('cartty_pico_error', 'string', ['number']);
+    const loadBytes = m.cwrap('cartty_pico_load', 'number', ['number','number','number','string']);
+    function load(bytes, name) {
+      const ptr = m._malloc(bytes.length);
+      m.HEAPU8.set(bytes, ptr);
+      try { return loadBytes(player, ptr, bytes.length, name); }
+      finally { m._free(ptr); }
+    }
+    const rgb = m._malloc(128 * 128 * 3), pcm = m._malloc(368 * 2);
+    try {
+      check(!load(cart('function !'), 'bad.p8') && error(player), 'syntax error handling');
+      const png = await fetch('../deps/fake08/test/carts/cartparsetest.p8.png');
+      check(png.ok && load(new Uint8Array(await png.arrayBuffer()), 'test.p8.png'), error(player));
+      check(load(cart(`cartdata('smoke') dset(0,dget(0)+1)
+        poke(0x3200,24) poke(0x3201,14) poke(0x3241,16) sfx(0)
+        function _update60() cls(dget(0)) if btn(1) then pset(1,0,8) end end`), 'smoke.p8'), error(player));
+      let samples = 0, sound = false;
+      for (let i = 0; i < 60; i++) {
+        m._cartty_pico_step(player, i % 2 ? 0 : 2, 0, 0, 0);
+        check(!error(player), error(player));
+        m._cartty_pico_rgb(player, rgb);
+        const red = cycle ? 126 : 29;
+        check(m.HEAPU8[rgb] === red && m.HEAPU8[rgb + 3] === (i % 2 ? red : 255), 'input, RGB or save data');
+        const n = m._cartty_pico_audio(player, pcm, 368);
+        check(n === 367 + i % 2, 'audio length');
+        sound ||= m.HEAP16.subarray(pcm / 2, pcm / 2 + n).some(Boolean);
+        samples += n;
+      }
+      check(samples === 22050 && sound, 'mono PCM');
+    } finally {
+      m._cartty_pico_destroy(player); // flush cartdata to MEMFS before backup
+      m._free(rgb); m._free(pcm);
+    }
+    save = m.FS.readFile(path);
+    check(save.length, 'save backup');
+  }
+  result.textContent = 'PASS: .p8/.p8.png, diagnostics, input, RGB, audio and save restore';
+} catch (err) { result.textContent = `FAIL: ${err.stack || err}`; }
+</script>

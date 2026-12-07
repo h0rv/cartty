@@ -1,0 +1,6 @@
+{
+  "name": "cartty-browser-tests",
+  "private": true,
+  "scripts": { "test": "node player-test.cjs" },
+  "devDependencies": { "playwright-core": "1.57.0" }
+}
