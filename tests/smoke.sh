@@ -40,6 +40,33 @@ check_frames "$here/fixtures/pulse.tic"
 cp "$here/fixtures/pulse.p8" "$tmp/untyped"
 check_frames --console pico8 "$tmp/untyped"
 
+# Animate only if consecutive word writes preserve both coordinates and the
+# rounded quarter-turn lookup returns the exact PICO-8 sine value.
+cat >"$tmp/coordinates.p8" <<'CART'
+pico-8 cartridge // http://www.pico-8.com
+version 42
+__lua__
+t=0
+function _init()
+ poke(0x4301,9)
+ print("\^!4300A")
+ palette_ok=peek(0x4300)==65 and peek(0x4301)==9
+end
+function _draw()
+ poke4(0,12.5,76.25,-3)
+ poke2(16,1234,5678)
+ if palette_ok and $0==12.5 and $4==76.25 and $8==-3 and peek2(16)==1234 and peek2(18)==5678 and sin(0.25)==-1 then t=1-t end
+ cls(t)
+end
+CART
+for cart in "$tmp/coordinates.p8" "$here/fixtures/numeric-api.p8"; do
+    run 0 --headless-frames 10 "$cart"
+    grep -Eq 'changed_frames=([2-9]|10) ' "$tmp/log" || {
+        printf 'numeric regression: %s\n' "$cart" >&2
+        exit 1
+    }
+done
+
 # Write both ends of the 64-slot PICO-8 save area, then read them back
 # from a fresh process and a differently named cartridge with the same ID.
 cat >"$tmp/writer.p8" <<'CART'

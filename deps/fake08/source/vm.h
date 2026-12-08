@@ -128,8 +128,8 @@ class Vm {
     void vm_poke4(int addr, fix32 value);
 
     bool vm_cartdata(string key);
-    fix32 vm_dget(uint8_t n);
-    void vm_dset(uint8_t n, fix32 value);
+    fix32 vm_dget(int n);
+    void vm_dset(int n, fix32 value);
 
     void vm_reload(int destaddr, int sourceaddr, int len, string filename);
 

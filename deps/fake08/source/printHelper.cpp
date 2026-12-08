@@ -383,38 +383,19 @@ int print(std::string str, int x, int y, uint8_t c) {
                     }
                 }
             }
-            else if (commandChar == '!'){
-                //no wraping after this print call (may be pico 8 bug?)
-                cancelWrap = true;
-
-                std::string addrHexStr = str.substr(n+1, 4);
-                n+=4;
-                int addr = (int)strtol(addrHexStr.c_str(), NULL, 16);
-
-                int size = length - n;
-                std::string binStr = str.substr(n + 1, size);
-                n+=size;
-
-                for(size_t i = 0; i < size; i++) {
-                    _ph_mem->data[addr + i] = binStr[i];
-                }
-            }
-            else if (commandChar == '@'){
-                std::string addrHexStr = str.substr(n+1, 4);
-                n+=4;
-                int addr = (int)strtol(addrHexStr.c_str(), NULL, 16);
-
-                std::string sizeHexStr = str.substr(n+1, 4);
-                n+=4;
-
-                int size = (int)strtol(sizeHexStr.c_str(), NULL, 16);
-
-                std::string binStr = str.substr(n + 1, size);
-                n+= size;
-
-                for(size_t i = 0; i < size; i++) {
-                    _ph_mem->data[addr + i] = binStr[i];
-                }
+            else if (commandChar == '!' || commandChar == '@'){
+                const bool counted = commandChar == '@';
+                if (!counted) cancelWrap = true;
+                const size_t header = counted ? 8 : 4;
+                if (n + header >= str.size()) break;
+                const size_t addr = strtoul(str.substr(n + 1, 4).c_str(), NULL, 16);
+                const size_t available = str.size() - (n + header + 1);
+                const size_t requested = counted ? strtoul(str.substr(n + 5, 4).c_str(), NULL, 16) : available;
+                const size_t count = requested < available ? requested : available;
+                n += header;
+                for (size_t i = 0; i < count && addr + i < sizeof(_ph_mem->data); ++i)
+                    _ph_mem->data[addr + i] = str[n + 1 + i];
+                n += count;
             }
             else if (commandChar == 'o'){
                 //Pico-8 docs for outline:

@@ -924,7 +924,7 @@ bool Vm::ExecuteLua(string luaString, string callbackFunction) {
 const int MemoryUpperBound = 0x10000;
 
 uint8_t Vm::vm_peek(int addr){
-    if (addr < 0 || addr > MemoryUpperBound){
+    if (addr < 0 || addr >= MemoryUpperBound){
         return 0;
     }
 
@@ -963,8 +963,7 @@ fix32 Vm::vm_peek4(int addr){
 } 
 
 void Vm::vm_poke(int addr, uint8_t value){
-    //todo: check how pico 8 handles out of bounds
-    if (addr < 0 || addr > MemoryUpperBound){
+    if (addr < 0 || addr >= MemoryUpperBound){
         return;
     }
     
@@ -972,7 +971,7 @@ void Vm::vm_poke(int addr, uint8_t value){
 }
 
 void Vm::vm_poke2(int addr, int16_t value){
-    if (addr < 0 || addr > MemoryUpperBound - 1){
+    if (addr < 0 || addr > MemoryUpperBound - 2){
         return;
     }
 
@@ -982,7 +981,7 @@ void Vm::vm_poke2(int addr, int16_t value){
 }
 
 void Vm::vm_poke4(int addr, fix32 value){
-    if (addr < 0 || addr > MemoryUpperBound - 3){
+    if (addr < 0 || addr > MemoryUpperBound - 4){
         return;
     }
 
@@ -1051,16 +1050,16 @@ bool Vm::vm_cartdata(string key) {
     }
 }
 
-fix32 Vm::vm_dget(uint8_t n) {
-    if (n < 64) {
+fix32 Vm::vm_dget(int n) {
+    if (n >= 0 && n < 64) {
         return vm_peek4(0x5e00 + 4 * n);
     }
 
     return 0;
 }
 
-void Vm::vm_dset(uint8_t n, fix32 value){
-    if (n < 64) {
+void Vm::vm_dset(int n, fix32 value){
+    if (n >= 0 && n < 64) {
         vm_poke4(0x5e00 + 4 * n, value);
     }
 }

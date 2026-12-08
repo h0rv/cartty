@@ -1,4 +1,5 @@
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <tuple>
@@ -1091,121 +1092,46 @@ int api_memset(lua_State *L) {
     return 0;
 }
 
-int peek(lua_State *L) {
-    int numArgs = lua_gettop(L);
-    int numToReturn = 1;
+// PICO-8 0.2.5 raised the per-call limit from 8192 to 32767 values.
+static constexpr int MaxMemoryValues = 32767;
 
-    uint16_t addr = (uint16_t)lua_tointeger(L,1);
-
-    if (numArgs > 1) {
-        int tmpNumToReturn = lua_tonumber(L,2);
-        //pico 8 docs say up to 8192 - clamp to this limit
-        if (tmpNumToReturn > 0) {
-            numToReturn = tmpNumToReturn > 8192 ? 8192 : tmpNumToReturn;
-        }
+template<int Width>
+static int peekValues(lua_State *L) {
+    uint16_t addr = static_cast<uint16_t>(lua_tointeger(L, 1));
+    int count = lua_gettop(L) < 2 ? 1 : static_cast<int>(lua_tointeger(L, 2));
+    count = std::max(0, std::min(count, MaxMemoryValues));
+    luaL_checkstack(L, count, "peek results");
+    for (int i = 0; i < count; ++i, addr += Width) {
+        if (Width == 1) lua_pushinteger(L, _vmForLuaApi->vm_peek(addr));
+        else if (Width == 2) lua_pushinteger(L, _vmForLuaApi->vm_peek2(addr));
+        else lua_pushnumber(L, _vmForLuaApi->vm_peek4(addr));
     }
-
-    // Ensure Lua stack has enough space for the values we're about to push
-    lua_checkstack(L, numToReturn);
-
-    for(int i = 0; i < numToReturn; i++) {
-        uint8_t val = _vmForLuaApi->vm_peek(addr + i);
-
-        lua_pushinteger(L, val);
-    }
-
-    return numToReturn;
+    return count;
 }
 
-int poke(lua_State *L) {
-    int numArgs = lua_gettop(L);
-
-    uint16_t dest = (uint16_t)lua_tointeger(L,1);
-    uint8_t val = 0;
-    if (numArgs > 1) {
-        val = lua_tonumber(L,2);
-    }
-
-    _vmForLuaApi->vm_poke(dest, val);
-
-    if (numArgs > 2) {
-        //pico 8 docs say up to 8192
-        int effectiveNumArgs = numArgs - 2;
-        if (effectiveNumArgs > 8192) {
-            effectiveNumArgs = 8192;
-        }
-        for(int i = 1; i <= effectiveNumArgs; i++) {
-            val = lua_tonumber(L, 2 + i);
-            _vmForLuaApi->vm_poke(dest + i, val);
+template<int Width>
+static int pokeValues(lua_State *L) {
+    uint16_t addr = static_cast<uint16_t>(lua_tointeger(L, 1));
+    // Preserve the single zero write when the value is omitted.
+    int count = std::max(1, std::min(lua_gettop(L) - 1, MaxMemoryValues));
+    for (int i = 0; i < count; ++i) {
+        uint32_t bits = static_cast<uint32_t>(lua_tonumber(L, i + 2).bits());
+        if (Width != 4) bits >>= 16;
+        // Step per byte so even an unaligned word crossing 0xffff stays in RAM.
+        for (int byte = 0; byte < Width; ++byte, ++addr) {
+            _vmForLuaApi->vm_poke(addr, static_cast<uint8_t>(bits));
+            bits >>= 8;
         }
     }
-
     return 0;
 }
 
-int peek2(lua_State *L) {
-    uint16_t addr = (uint16_t)lua_tointeger(L,1);
-
-    int16_t val = _vmForLuaApi->vm_peek2(addr);
-
-    lua_pushinteger(L, val);
-
-    return 1;
-}
-
-int poke2(lua_State *L) {
-    int numArgs = lua_gettop(L);
-
-    uint16_t dest = (uint16_t)lua_tointeger(L,1);
-
-    int val = 0;
-    if (numArgs > 1) {
-        val = lua_tonumber(L,2);
-    }
-
-    _vmForLuaApi->vm_poke2(dest, (int16_t)val);
-
-    if (numArgs > 2) {
-        for(int i = 1; i <= (numArgs - 2); i++) {
-            val = lua_tonumber(L, 2 + i);
-            _vmForLuaApi->vm_poke2(dest + i, (int16_t)val);
-        }
-    }
-
-    return 0;
-}
-
-int peek4(lua_State *L) {
-    uint16_t addr = (uint16_t)lua_tointeger(L,1);
-
-    fix32 val = _vmForLuaApi->vm_peek4(addr);
-
-    lua_pushnumber(L, val);
-
-    return 1;
-}
-
-int poke4(lua_State *L) {
-    int numArgs = lua_gettop(L);
-
-    uint16_t dest = (uint16_t)lua_tointeger(L,1);
-
-    fix32 val = 0;
-    if (numArgs > 1) {
-        val = lua_tonumber(L,2);
-    }
-
-    _vmForLuaApi->vm_poke4(dest, val);
-
-    if (numArgs > 2) {
-        for(int i = 1; i <= (numArgs - 2); i++) {
-            val = lua_tonumber(L, 2 + i);
-            _vmForLuaApi->vm_poke4(dest + i, val);
-        }
-    }
-
-    return 0;
-}
+int peek(lua_State *L)  { return peekValues<1>(L); }
+int peek2(lua_State *L) { return peekValues<2>(L); }
+int peek4(lua_State *L) { return peekValues<4>(L); }
+int poke(lua_State *L)  { return pokeValues<1>(L); }
+int poke2(lua_State *L) { return pokeValues<2>(L); }
+int poke4(lua_State *L) { return pokeValues<4>(L); }
 
 int reload(lua_State *L) {
     uint16_t dest = 0;
@@ -1248,7 +1174,7 @@ int cartdata(lua_State *L) {
 }
 
 int dget(lua_State *L) {
-    int addr = lua_tonumber(L,1);
+    int addr = lua_tointeger(L,1);
 
     fix32 val = _vmForLuaApi->vm_dget(addr);
 
@@ -1258,7 +1184,7 @@ int dget(lua_State *L) {
 }
 
 int dset(lua_State *L) {
-    int dest = lua_tonumber(L,1);
+    int dest = lua_tointeger(L,1);
     fix32 val = lua_tonumber(L,2);
 
     _vmForLuaApi->vm_dset(dest, val);
