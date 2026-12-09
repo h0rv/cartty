@@ -87,7 +87,7 @@ Each backend implements: `init`, `deinit`, `loadCart(bytes, path)`, `step(input)
 Probe via `libvaxis` at startup—never branch on `$TERM`:
 1. Kitty Graphics (`a=q`), plus local POSIX shm eligibility (non-SSH, non-tmux, Unix).
 2. Kitty Keyboard (`CSI ? u`), Synchronized Output (`DEC 2026`), In-Band Resize (`DEC 2048`), Truecolor, and Sixel (`DA1` attr `4`).
-3. Auto priority: **Kitty Graphics → Sixel → Quadrant** (override with `--backend`).
+3. Automatic mode uses Kitty Graphics when available and quadrants otherwise. Sixel requires an explicit backend choice.
 
 ### Viewport Geometry
 - Read cell `(cols, rows)` and pixel `(xpixel, ypixel)` dimensions from `libvaxis` / `TIOCGWINSZ`.
@@ -132,6 +132,7 @@ cartty [options] <cart.p8 | cart.p8.png | cart.tic | cart.tic.png>
   --console <auto|pico8|tic80>             Override console detection
   --backend <auto|kitty|sixel|quadrant|halfblock|compare>
   --scale <auto|integer|fit>               Optional display override
+  --logs -                                 Read log lines from stdin beside the playable cartridge
   --watch                                  Hot-reload on file save (keeps running on script errors)
   --no-audio                               Disable audio output
   --hud / --no-hud                         Toggle bottom status bar

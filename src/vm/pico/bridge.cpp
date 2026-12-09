@@ -15,6 +15,8 @@ namespace {
 namespace fs = std::filesystem;
 struct Player {
     Host host;
+    cartty_log_callback log = nullptr;
+    void *logContext = nullptr;
     std::unique_ptr<Vm> vm;
     std::vector<unsigned char> cart;
     fs::path path;
@@ -35,6 +37,8 @@ struct Player {
         half = false;
         error[0] = 0;
         vm = std::make_unique<Vm>(&host);
+        vm->onPrinth = log;
+        vm->printhContext = logContext;
         if (vm->LoadCart(cart.data(), cart.size(), false, path.string())) vm->vm_run();
         else if (vm->lastError().empty()) { fail("Invalid cartridge"); return false; }
         if (!vm->lastError().empty()) { fail(vm->lastError().c_str()); return false; }
@@ -86,6 +90,16 @@ void *cartty_pico_create(const char *data_dir) {
         p->host.dataDir = dir.string();
         return p.release();
     } catch (...) { return nullptr; }
+}
+void cartty_pico_set_log_sink(void *handle, cartty_log_callback callback, void *context) {
+    auto *p = static_cast<Player*>(handle);
+    if (!p) return;
+    p->log = callback;
+    p->logContext = context;
+    if (p->vm) {
+        p->vm->onPrinth = callback;
+        p->vm->printhContext = context;
+    }
 }
 int cartty_pico_load(void *handle, const unsigned char *bytes, size_t size, const char *path) {
     auto *p = static_cast<Player*>(handle);

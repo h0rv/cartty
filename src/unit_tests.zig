@@ -5,9 +5,37 @@ const vm = @import("vm/backend.zig");
 test {
     _ = @import("cli.zig");
     _ = @import("watch.zig");
+    _ = @import("log_pane.zig");
     _ = @import("render/renderer.zig");
     _ = @import("input/mapper.zig");
     _ = @import("audio/sink.zig");
+}
+
+test "TIC trace survives reload, excludes graphical print and detaches independently of errors" {
+    const Capture = struct {
+        count: usize = 0,
+        valid: bool = true,
+        fn write(context: *anyopaque, message: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            self.count += 1;
+            self.valid = self.valid and std.mem.eql(u8, message, "host log");
+        }
+    };
+    const script = "function TIC() print('screen') trace('host log') error('tick_failure') end";
+    const cart = [_]u8{ 5, script.len, 0, 0 } ++ script.*;
+    const core = try vm.VmBackend.init(.tic80, ".");
+    defer core.deinit();
+    var capture: Capture = .{};
+    const sink: vm.LogSink = .{ .context = &capture, .write = Capture.write };
+    core.setLogSink(&sink);
+    for (0..3) |cycle| {
+        if (cycle == 2) core.setLogSink(null);
+        try core.loadCart(&cart, "sample");
+        try std.testing.expectError(error.CartRuntimeError, core.step(.{}));
+        try std.testing.expect(std.mem.containsAtLeast(u8, core.lastError(), 1, "tick_failure"));
+        try std.testing.expectEqual(@min(cycle + 1, 2), capture.count);
+        try std.testing.expect(capture.valid);
+    }
 }
 
 test "TIC cartridge sees A and S as either actions or directions, never both" {

@@ -6,66 +6,66 @@ const halfblock = @import("halfblock.zig");
 const quadrant = @import("quadrant.zig");
 pub const hud = @import("hud.zig");
 pub const Size = geo.Size;
+pub const Region = geo.Region;
+const placement = @import("placement.zig");
 pub const Viewport = geo.Viewport;
 pub const Scale = geo.Scale;
 pub const viewport = geo.viewport;
 pub const Backend = enum { auto, kitty, sixel, halfblock, quadrant, compare };
 pub const Capabilities = struct { kitty: bool = false, sixel: bool = false, local_shm: bool = false, sync_output: bool = false };
-pub const Options = struct { backend: Backend = .auto, scale: Scale = .auto, status: ?[]const u8 = null };
+pub const Options = struct { backend: Backend = .auto, scale: Scale = .auto, status: ?[]const u8 = null, region: ?Region = null };
 pub fn selectBackend(caps: Capabilities, requested: Backend) Backend {
-    return if (requested != .auto) requested else if (caps.kitty) .kitty else if (caps.sixel) .sixel else .quadrant;
+    return if (requested != .auto) requested else if (caps.kitty) .kitty else .quadrant;
 }
 
-/// Rectangle actually drawn, suitable for pointer hit testing.
+/// Absolute rectangle for pointer hit testing. In compare mode use the
+/// first supported pane, from left to right.
 pub fn activeViewport(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16) Viewport {
-    if (opts.backend == .compare) return paneView(caps, size, opts, w, h, 0);
-    const backend = selectBackend(caps, opts.backend);
-    var v = viewport(size, w, h, geo.preferredScale(opts.scale, backend == .halfblock or backend == .quadrant), opts.status != null);
-    if (v.cols == 0 or backend == .sixel) return v;
-    if (backend == .kitty and kitty.natural(size)) {
-        kitty.constrain(&v, size, opts.status != null, w, h);
-        return v;
-    }
-    const known = size.xpixel != 0 and size.ypixel != 0;
-    const pw: u64 = if (known) size.xpixel else @as(u64, size.cols) * 8;
-    const ph: u64 = if (known) size.ypixel else @as(u64, size.rows) * 16;
-    v.col = (size.cols - v.cols) / 2;
-    v.row = (size.rows - @as(u16, @intFromBool(opts.status != null)) - v.rows) / 2;
-    v.x = @intCast(pw * v.col / size.cols);
-    v.y = @intCast(ph * v.row / size.rows);
-    v.width = @intCast(pw * (v.col + v.cols) / size.cols - v.x);
-    v.height = @intCast(ph * (v.row + v.rows) / size.rows - v.y);
-    return v;
+    if (opts.backend == .compare) return paneView(caps, size, opts, w, h, if (caps.kitty) 0 else if (caps.sixel) 1 else 2);
+    var area = region(size, opts);
+    area.rows -|= @intFromBool(opts.status != null);
+    const medium: placement.Medium = switch (selectBackend(caps, opts.backend)) {
+        .kitty => .kitty,
+        .sixel => .sixel,
+        .halfblock, .quadrant => .text,
+        else => unreachable,
+    };
+    return placement.imageView(medium, size, area, opts.scale, w, h);
+}
+
+fn region(size: Size, opts: Options) Region {
+    return (opts.region orelse Region.full(size)).clipped(size);
 }
 
 const panes = [_]Backend{ .kitty, .sixel, .halfblock };
-fn paneSize(size: Size, opts: Options) Size {
-    const rows = size.rows -| (1 + @as(u16, @intFromBool(opts.status != null)));
-    const cols = size.cols / 3;
-    return .{ .cols = cols, .rows = rows, .xpixel = if (size.cols == 0) 0 else @intCast(@as(u32, size.xpixel) * cols / size.cols), .ypixel = if (size.rows == 0) 0 else @intCast(@as(u32, size.ypixel) * rows / size.rows) };
+fn paneRegion(size: Size, opts: Options, i: usize) Region {
+    var area = region(size, opts);
+    area.cols /= panes.len;
+    area.col += @as(u16, @intCast(i)) * area.cols;
+    area.row += @min(1, area.rows);
+    area.rows -|= 1 + @as(u16, @intFromBool(opts.status != null));
+    return area;
 }
 fn paneView(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16, i: usize) Viewport {
-    const sub = paneSize(size, opts);
-    var v = activeViewport(caps, sub, .{ .backend = panes[i], .scale = opts.scale }, w, h);
-    v.col += @as(u16, @intCast(i)) * sub.cols;
-    v.row += 1;
-    const known = size.xpixel != 0 and size.ypixel != 0;
-    v.x = if (known) @as(u32, size.xpixel) * v.col / @max(1, size.cols) else @as(u32, v.col) * 8;
-    v.y = if (known) @as(u32, size.ypixel) * v.row / @max(1, size.rows) else @as(u32, v.row) * 16;
-    return v;
+    return activeViewport(caps, size, .{ .backend = panes[i], .scale = opts.scale, .region = paneRegion(size, opts, i) }, w, h);
 }
 
 /// Bound for the complete packet including HUD, resize cleanup and sync markers.
 /// Re-evaluate on resize, backend, HUD or scale changes, outside the frame loop.
 pub fn scratchSize(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16) usize {
+    const image = imageBound(caps, size, opts, w, h);
+    // Two CUP + ECH commands per terminal row cover both old and new areas.
+    return @intCast(@min(std.math.maxInt(usize), image + 512 + size.cols + @as(u64, size.rows) * 48));
+}
+fn imageBound(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16) u64 {
     const backend = selectBackend(caps, opts.backend);
     const v = activeViewport(caps, size, opts, w, h);
-    const image: u64 = switch (backend) {
+    return switch (backend) {
         .compare => blk: {
             var total: u64 = 0;
-            for (panes) |pane| {
+            for (panes, 0..) |pane, i| {
                 if ((pane == .kitty and !caps.kitty) or (pane == .sixel and !caps.sixel)) continue;
-                total += scratchSize(caps, paneSize(size, opts), .{ .backend = pane, .scale = opts.scale }, w, h);
+                total += 256 + imageBound(caps, size, .{ .backend = pane, .scale = opts.scale, .region = paneRegion(size, opts, i) }, w, h);
             }
             break :blk total;
         },
@@ -74,9 +74,13 @@ pub fn scratchSize(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16
         .halfblock, .quadrant => @as(u64, v.cols) * v.rows * 64,
         .sixel => 1024 + ((@as(u64, v.height) + 5) / 6) * (1 + 32 * (5 + @min(v.width, @as(u64, w) * 8 + (@as(u64, v.width) / 255) * 5))),
     };
-    return @intCast(@min(std.math.maxInt(usize), image + 512 + size.cols));
 }
-const Layout = struct { size: Size, w: u16, h: u16, scale: Scale, backend: Backend, hud: bool };
+fn clearArea(out: *std.Io.Writer, size: Size, area: Region) !void {
+    if (area.cols == 0 or area.rows == 0) return;
+    if (std.meta.eql(area, Region.full(size))) return out.writeAll("\x1b[2J");
+    for (0..area.rows) |i| try out.print("\x1b[{d};{d}H\x1b[{d}X", .{ area.row + i + 1, area.col + 1, area.cols });
+}
+const Layout = struct { size: Size, area: Region, caps: Capabilities, w: u16, h: u16, scale: Scale, backend: Backend, hud: bool };
 pub const Renderer = struct {
     layout: ?Layout = null,
     repaint: bool = false,
@@ -95,7 +99,8 @@ pub const Renderer = struct {
     pub fn encode(r: *Renderer, caps: Capabilities, size: Size, opts: Options, w: u16, h: u16, rgb: []const u8, scratch: []u8) ![]const u8 {
         if (w == 0 or h == 0 or w > sixel.max_width or h > sixel.max_height or rgb.len != @as(usize, w) * h * 3) return error.InvalidFrame;
         const backend = selectBackend(caps, opts.backend);
-        const layout: Layout = .{ .size = size, .w = w, .h = h, .scale = opts.scale, .backend = backend, .hud = opts.status != null };
+        const area = region(size, opts);
+        const layout: Layout = .{ .size = size, .area = area, .caps = caps, .w = w, .h = h, .scale = opts.scale, .backend = backend, .hud = opts.status != null };
         const same = if (r.layout) |old| !r.repaint and std.meta.eql(old, layout) else false;
         const hash = std.hash.Wyhash.hash(0, rgb);
         const sh = std.hash.Wyhash.hash(1, opts.status orelse "");
@@ -103,22 +108,26 @@ pub const Renderer = struct {
         var out = std.Io.Writer.fixed(scratch);
         if (caps.sync_output) try out.writeAll("\x1b[?2026h");
         if (!same) {
+            try out.writeAll("\x1b[0m");
             if (r.layout) |old| {
-                if (old.backend == .kitty or old.backend == .compare) try out.writeAll(kitty.delete_images);
+                if (old.backend == .kitty or (old.backend == .compare and old.caps.kitty)) try out.writeAll(kitty.delete_images);
+                const previous_area = old.area.clipped(size);
+                if (!std.meta.eql(area, Region.full(size)) and !std.meta.eql(area, previous_area)) try clearArea(&out, size, previous_area);
             }
-            try out.writeAll("\x1b[0m\x1b[2J");
+            try clearArea(&out, size, area);
         }
         const v = activeViewport(caps, size, opts, w, h);
-        if (backend == .compare and !same and size.rows > 0) {
-            const cols = size.cols / 3;
+        if (backend == .compare and !same and area.rows > @intFromBool(opts.status != null)) {
+            const cols = area.cols / 3;
             for ([_][]const u8{ if (caps.kitty) "Kitty" else "Kitty: unsupported", if (caps.sixel) "Sixel" else "Sixel: unsupported", "Half blocks" }, 0..) |label, i| {
-                if (cols > 0) try out.print("\x1b[1;{d}H{s}", .{ 1 + i * cols, label[0..@min(cols, label.len)] });
+                if (cols > 0) try out.print("\x1b[{d};{d}H{s}", .{ area.row + 1, area.col + 1 + i * cols, label[0..@min(cols, label.len)] });
             }
         }
-        if (v.cols != 0 and (!same or hash != r.frame_hash)) switch (backend) {
+        if ((backend == .compare or v.cols != 0) and (!same or hash != r.frame_hash)) switch (backend) {
             .compare => {
-                if (caps.kitty) try kitty.encode(&out, &r.shared, caps.local_shm, kitty.natural(paneSize(size, opts)), v, w, h, rgb);
-                if (caps.sixel) try sixel.encode(&out, paneView(caps, size, opts, w, h, 1), w, h, rgb);
+                if (caps.kitty and v.cols != 0) try kitty.encode(&out, &r.shared, caps.local_shm, kitty.natural(size), v, w, h, rgb);
+                const sv = paneView(caps, size, opts, w, h, 1);
+                if (caps.sixel and sv.cols != 0) try sixel.encode(&out, sv, w, h, rgb);
                 try halfblock.encode(&out, paneView(caps, size, opts, w, h, 2), w, h, rgb, if (same) r.previous[0..rgb.len] else null);
             },
             .auto => unreachable,
@@ -127,7 +136,7 @@ pub const Renderer = struct {
             .quadrant => try quadrant.encode(&out, v, w, h, rgb, if (same) r.previous[0..rgb.len] else null),
             .halfblock => try halfblock.encode(&out, v, w, h, rgb, if (same) r.previous[0..rgb.len] else null),
         };
-        if (opts.status) |text| if (!same or sh != r.status_hash) try hud.encode(&out, size.rows, size.cols, text);
+        if (opts.status) |text| if (area.rows > 0 and (!same or sh != r.status_hash)) try hud.encode(&out, area.row + area.rows - 1, area.col, area.cols, text);
         if (caps.sync_output) try out.writeAll("\x1b[?2026l");
         if ((backend == .halfblock or backend == .quadrant or backend == .compare) and (!same or hash != r.frame_hash)) @memcpy(r.previous[0..rgb.len], rgb);
         r.repaint = false;
@@ -150,6 +159,72 @@ test "Kitty keeps pixel geometry and bounds storage even for an oversized report
     try std.testing.expectEqual(capped.width, capped.height);
     try std.testing.expect(scratchSize(caps, huge, opts, 128, 128) < 1024 * 1024);
     try std.testing.expectEqual(Backend.quadrant, selectBackend(.{}, .auto));
+}
+
+test "automatic selection ignores Sixel unless explicitly requested" {
+    const caps: Capabilities = .{ .sixel = true };
+    try std.testing.expectEqual(Backend.quadrant, selectBackend(caps, .auto));
+    try std.testing.expectEqual(Backend.kitty, selectBackend(.{ .sixel = true, .kitty = true }, .auto));
+    try std.testing.expectEqual(Backend.sixel, selectBackend(caps, .sixel));
+}
+
+test "each backend draws and reports absolute coordinates inside its region" {
+    const size: Size = .{ .cols = 40, .rows = 20, .xpixel = 403, .ypixel = 307 };
+    const caps: Capabilities = .{ .kitty = true, .sixel = true };
+    const area: Region = .{ .col = 7, .row = 3, .cols = 21, .rows = 9 };
+    const t = std.testing;
+    for ([_]Backend{ .kitty, .sixel, .halfblock, .quadrant, .compare }) |backend| {
+        const opts: Options = .{ .backend = backend, .region = area, .status = "HUD" };
+        var r: Renderer = .{};
+        defer r.deinit();
+        const scratch = try t.allocator.alloc(u8, scratchSize(caps, size, opts, 1, 1));
+        defer t.allocator.free(scratch);
+        const data = try r.encode(caps, size, opts, 1, 1, &.{ 1, 2, 3 }, scratch);
+        try t.expect(std.mem.indexOf(u8, data, "\x1b[2J") == null);
+        try t.expect(std.mem.indexOf(u8, data, "\x1b[2K") == null);
+        try t.expect(std.mem.indexOf(u8, data, "\x1b[12;8H\x1b[0m\x1b[21XHUD") != null);
+        for (0..@as(usize, if (backend == .compare) 3 else 1)) |i| {
+            const a = if (backend == .compare) paneRegion(size, opts, i) else Region{ .col = area.col, .row = area.row, .cols = area.cols, .rows = area.rows - 1 };
+            const v = if (backend == .compare) paneView(caps, size, opts, 1, 1, i) else activeViewport(caps, size, opts, 1, 1);
+            try t.expect(v.col >= a.col and v.col + v.cols <= a.col + a.cols);
+            try t.expect(v.row >= a.row and v.row + v.rows <= a.row + a.rows);
+            try t.expectEqual(@as(u32, size.xpixel) * v.col / size.cols, v.x);
+            try t.expectEqual(@as(u32, size.ypixel) * v.row / size.rows, v.y);
+            try t.expect(v.width > 0 and v.x + v.width <= @as(u32, size.xpixel) * (a.col + a.cols) / size.cols);
+            try t.expect(v.height > 0 and v.y + v.height <= @as(u32, size.ypixel) * (a.row + a.rows) / size.rows);
+            var buf: [32]u8 = undefined;
+            const cup = try std.fmt.bufPrint(&buf, "\x1b[{d};{d}H", .{ v.row + 1, v.col + 1 });
+            try t.expect(std.mem.indexOf(u8, data, cup) != null);
+        }
+    }
+}
+
+test "shrinking and moving a partial region erases old cells after clipping to the new terminal" {
+    const opts: Options = .{ .backend = .halfblock, .region = .{ .col = 4, .row = 3, .cols = 100, .rows = 100 } };
+    var r: Renderer = .{};
+    defer r.deinit();
+    var buf: [8192]u8 = undefined;
+    _ = try r.encode(.{}, .{ .cols = 12, .rows = 6 }, opts, 1, 1, &.{ 0, 0, 0 }, &buf);
+    const moved: Options = .{ .backend = .halfblock, .region = .{ .col = 1, .row = 1, .cols = 2, .rows = 1 }, .status = "HUD" };
+    const data = try r.encode(.{}, .{ .cols = 9, .rows = 5 }, moved, 1, 1, &.{ 0, 0, 0 }, &buf);
+    try std.testing.expectEqualStrings("\x1b[0m\x1b[4;5H\x1b[5X\x1b[5;5H\x1b[5X\x1b[2;2H\x1b[2X\x1b[2;2H\x1b[0m\x1b[2XHU", data);
+}
+
+test "empty and one-cell regions do not emit graphics or labels over the HUD" {
+    const caps: Capabilities = .{ .kitty = true, .sixel = true };
+    for ([_]Region{ .{ .col = 65535, .row = 65535, .cols = 65535, .rows = 65535 }, .{ .col = 7, .row = 7, .cols = 65535, .rows = 65535 } }) |area| {
+        const size: Size = .{ .cols = 8, .rows = 8 };
+        for ([_]Backend{ .compare, .kitty, .sixel, .halfblock, .quadrant }) |backend| {
+            const opts: Options = .{ .region = area, .backend = backend, .status = "HUD" };
+            try std.testing.expectEqual(Viewport{}, activeViewport(caps, size, opts, 1, 1));
+            var r: Renderer = .{};
+            defer r.deinit();
+            var buf: [256]u8 = undefined;
+            const data = try r.encode(caps, size, opts, 1, 1, &.{ 1, 2, 3 }, &buf);
+            for ([_][]const u8{ "Kitty", "\x1b_G", "\x1bP", "▀" }) |p| try std.testing.expect(std.mem.indexOf(u8, data, p) == null);
+            if (area.row == 7) try std.testing.expect(std.mem.endsWith(u8, data, "\x1b[8;8H\x1b[0m\x1b[1XH"));
+        }
+    }
 }
 
 test "visual comparison sends each supported protocol into its own column" {

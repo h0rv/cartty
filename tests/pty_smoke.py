@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 import pty
+import re
 import select
 import shutil
 import signal
@@ -14,12 +15,39 @@ import sys
 import termios
 import time
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "zig-out/bin/cartty"
 BLOCK = "▀".encode()
+
+
+# Read only the CUP and the graphics command header, never the base64 payload.
+KITTY_PLACEMENT = re.compile(rb"\x1b\[(\d+);(\d+)H\x1b_G(a=T,[^;\x1b]+);")
+LOG_TITLE = re.compile(rb"\x1b\[(\d+);(\d+)H(Log \[tail\] *)(?=\x1b)")
+
+
+@dataclass(frozen=True)
+class Placement:
+    row: int  # One-based terminal coordinates, as used in CUP and mouse reports.
+    col: int
+    rows: int
+    cols: int
+
+    @classmethod
+    def from_header(cls, match: re.Match[bytes]) -> Placement:
+        row, col, header = match.groups()
+        fields = dict(field.split(b"=", 1) for field in header.split(b","))
+        # The test reports 8x16 pixel cells. Unless a placement explicitly sets
+        # its cell extent, Kitty rounds the image width and height up to cells.
+        return cls(
+            int(row),
+            int(col),
+            int(fields[b"r"]) if b"r" in fields else (int(fields[b"v"]) + 15) // 16,
+            int(fields[b"c"]) if b"c" in fields else (int(fields[b"s"]) + 7) // 8,
+        )
 
 
 def take_terminal() -> None:
@@ -33,11 +61,11 @@ def take_terminal_ignoring_hup() -> None:
     signal.signal(signal.SIGHUP, signal.SIG_IGN)  # Survives exec, like nohup.
 
 
-def supervise(args: list[str]) -> int:
+def supervise(args: list[str], cart_stdin: int) -> int:
     # macOS revokes the slave when its session leader exits. Keep the session
     # alive until cartty is reaped and we have checked the actual slave modes.
     before = termios.tcgetattr(0)
-    with subprocess.Popen(args) as cartty:
+    with subprocess.Popen(args, stdin=cart_stdin) as cartty:
         Path("cartty.pid").write_text(str(cartty.pid))
         status = cartty.wait()
     after = termios.tcgetattr(0)
@@ -82,13 +110,19 @@ class PtySmoke(unittest.TestCase):
         ignore_hup: bool = False,
         supervised: bool = True,
         audio: bool = False,
+        pipe_read: int | None = None,
         stdout: int | None = None,
         stderr: int | None = None,
     ) -> Path:
         self.fixture = ROOT / "tests/fixtures" / f"{fixture}.{suffix}"
         cart = self.home / self.fixture.name
         shutil.copyfile(self.fixture, cart)
-        supervisor = [sys.executable, Path(__file__).resolve(), "--supervise"]
+        supervisor = [
+            sys.executable,
+            Path(__file__).resolve(),
+            "--supervise",
+            str(0 if pipe_read is None else pipe_read),
+        ]
         self.proc = subprocess.Popen(
             [
                 *(supervisor if supervised else []),
@@ -101,6 +135,7 @@ class PtySmoke(unittest.TestCase):
                 *options,
                 cart,
             ],
+            pass_fds=() if pipe_read is None else (pipe_read,),
             stdin=self.slave,
             stdout=self.slave if stdout is None else stdout,
             stderr=self.slave if stderr is None else stderr,
@@ -127,20 +162,59 @@ class PtySmoke(unittest.TestCase):
     def reap(self) -> None:
         if self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGKILL)
+            self.close_master()  # Release blocked slave writes during failure cleanup.
         self.proc.wait(timeout=5)
+
+    def read_before(self, deadline: float, expected: bytes) -> None:
+        remaining = deadline - time.monotonic()
+        # The test owns a slave descriptor, so do not rely on EOF.
+        if remaining <= 0 or not select.select([self.master], [], [], remaining)[0]:
+            self.fail(
+                f"Expected {expected!r}, exit={self.proc.poll()}, last output={self.pending[-500:]!r}"
+            )
+        self.pending.extend(os.read(self.master, 65536))
 
     def expect(self, token: bytes) -> None:
         deadline = time.monotonic() + 8
         while (index := self.pending.find(token)) == -1:
             self.pending = self.pending[-max(512, len(token)) :]
-            remaining = deadline - time.monotonic()
-            # The test owns a slave descriptor, so do not rely on EOF.
-            if remaining <= 0 or not select.select([self.master], [], [], remaining)[0]:
-                self.fail(
-                    f"Expected {token!r}, exit={self.proc.poll()}, last output={self.pending[-500:]!r}"
-                )
-            self.pending.extend(os.read(self.master, 65536))
+            self.read_before(deadline, token)
         del self.pending[: index + len(token)]
+
+    def log_layout(
+        self, *, stacked: bool, last_record: bytes = b"pipe-first"
+    ) -> Placement:
+        # Consume one redraw, regardless of whether the game or log is painted
+        # first. Require the old record at the NEW pane origin, not just anywhere
+        # in the transcript. The cartridge keeps its framebuffer static.
+        data = self.pending
+        deadline = time.monotonic() + 8
+        while True:
+            graphics = KITTY_PLACEMENT.search(data)
+            title = LOG_TITLE.search(data)
+            if title and graphics:
+                row, col = int(title[1]), int(title[2])
+                prefix = rb"\x1b\[(\d+);%dH" % col
+                record = re.compile(prefix + b"pipe-first").search(data, title.end())
+                last = re.compile(prefix + re.escape(last_record)).search(
+                    data, title.end()
+                )
+                if record and last:
+                    self.assertGreater(int(record[1]), row)
+                    self.assertGreaterEqual(int(last[1]), int(record[1]))
+                    placement = Placement.from_header(graphics)
+                    if stacked:
+                        self.assertEqual(col, 1)
+                        self.assertLessEqual(placement.row + placement.rows, row)
+                    else:
+                        self.assertEqual((row, col), (1, 1))
+                        self.assertGreaterEqual(placement.col, col + len(title[3]))
+                    del data[: max(graphics.end(), last.end())]
+                    return placement
+            self.read_before(deadline, b"Kitty placement and log pane")
+            self.assertLess(
+                len(data), 2_000_000, "No complete log layout in first 2 MB"
+            )
 
     def hud(self, row: int, console: bytes) -> None:
         self.expect(f"\x1b[{row};1H".encode())
@@ -194,8 +268,11 @@ class PtySmoke(unittest.TestCase):
         err = self.home / "stderr"
         with out.open("wb") as stdout, err.open("wb") as stderr:
             self.launch(
-                "p8", "--watch", fixture="stream-check",
-                stdout=stdout.fileno(), stderr=stderr.fileno(),
+                "p8",
+                "--watch",
+                fixture="stream-check",
+                stdout=stdout.fileno(),
+                stderr=stderr.fileno(),
             )
         self.assertEqual(out.read_bytes(), b"host message\nscreen message\n")
         self.assertEqual(err.read_bytes(), b"")
@@ -206,6 +283,60 @@ class PtySmoke(unittest.TestCase):
         (diagnostic,) = err.read_bytes().splitlines()
         self.assertIn(b"missing_after_input", diagnostic)
         self.assertNotIn(b"\x1b", diagnostic)
+
+    def test_piped_log_pane_keeps_tty_input_and_history(self) -> None:
+        self.resize(34, 120, 120 * 8, 34 * 16)
+        read_fd, write_fd = os.pipe()
+        with (
+            os.fdopen(read_fd, "rb") as reader,
+            os.fdopen(write_fd, "wb", buffering=0) as writer,
+        ):
+            writer.write(b"pipe-first\n")
+            cart = self.launch(
+                "p8",
+                "--logs",
+                "-",
+                "--watch",
+                fixture="log-input",
+                pipe_read=reader.fileno(),
+                auto=True,
+                kitty=True,
+            )
+            picture = self.log_layout(stacked=False)
+            self.assertGreater(picture.col, 1, "test requires an offset viewport")
+            writer.write(b"pipe-while-playing\n")
+            self.expect(b"pipe-while-playing")
+            os.write(self.master, b"c")
+            self.expect(b"key-ok")
+            # Aim inside the image the terminal actually received, not inside a
+            # viewport recomputed by copying the player's layout formula.
+            dx, dy = picture.cols // 2, picture.rows // 3
+            col, row = picture.col + dx, picture.row + dy
+            os.write(self.master, f"\x1b[<0;{col};{row}M".encode())
+            self.expect(
+                f"mouse:{dx * 128 // picture.cols},{dy * 128 // picture.rows}".encode()
+            )
+            os.write(self.master, f"\x1b[<0;{col};{row}m".encode())
+
+            self.resize(40, 52, 52 * 8, 40 * 16)
+            self.expect(b"\x1b_Ga=d,")  # The old wide placement must not survive.
+            self.log_layout(stacked=True)
+            os.write(self.master, b"v")
+            self.expect(b"Error in main loop")
+            writer.write(b"after-error\npipe-eof")
+            self.expect(b"after-error")
+        # An unterminated last line appears at EOF; EOF is not a quit command.
+        self.expect(b"pipe-eof")
+        replacement = cart.with_suffix(".tmp")
+        replacement.write_bytes(cart.read_bytes().replace(b"boot-one", b"boot-two"))
+        replacement.replace(cart)
+        self.expect(b"\x1b_Ga=d,")
+        self.log_layout(stacked=True, last_record=b"boot-two")
+        self.resize(32, 120, 120 * 8, 32 * 16)
+        self.expect(b"\x1b_Ga=d,")
+        self.log_layout(stacked=False, last_record=b"pipe-eof")
+        os.write(self.master, b"\x11")
+        self.restored()
 
     def test_inherited_ignored_sighup_restores_terminal(self) -> None:
         self.launch("p8", ignore_hup=True)
@@ -235,5 +366,5 @@ class PtySmoke(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--supervise"]:
-        sys.exit(supervise(sys.argv[2:]))
+        sys.exit(supervise(sys.argv[3:], int(sys.argv[2])))
     unittest.main(verbosity=2)

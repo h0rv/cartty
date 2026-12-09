@@ -9,6 +9,7 @@ pub const usage =
     \\  --scale auto|integer|fit    Optional; normally chosen for your display
     \\  --wasd                      Use WASD movement and K/L actions (TIC X/Y: U/I)
     \\  --watch                     Reload when the cartridge changes
+    \\  --logs -                    Show stdin and cartridge logs beside the game
     \\  --no-audio                  Play silently
     \\  --hud / --no-hud            Show or hide the status row
     \\  --data-dir PATH             Override the cartridge save directory
@@ -24,6 +25,7 @@ pub const Options = struct {
     scale: render.Scale = .auto,
     wasd: bool = false,
     watch: bool = false,
+    logs: bool = false,
     hud: bool = false,
     audio: bool = true,
     data_dir: ?[:0]const u8 = null,
@@ -50,9 +52,13 @@ pub fn parse(args: []const [:0]const u8) !Command {
         } else if (eq(a, "--help") or eq(a, "-h")) return .help else if (eq(a, "--version")) return .version else if (eq(a, "--console")) {
             const v = try value(args, &i);
             console = if (eq(v, "auto")) null else std.meta.stringToEnum(Console, v) orelse return error.InvalidConsole;
+        } else if (eq(a, "--logs")) {
+            if (!eq(try value(args, &i), "-")) return error.InvalidLogSource;
+            opt.logs = true;
         } else if (eq(a, "--backend")) opt.backend = std.meta.stringToEnum(@TypeOf(opt.backend), try value(args, &i)) orelse return error.InvalidBackend else if (eq(a, "--scale")) opt.scale = std.meta.stringToEnum(@TypeOf(opt.scale), try value(args, &i)) orelse return error.InvalidScale else if (eq(a, "--wasd")) opt.wasd = true else if (eq(a, "--watch")) opt.watch = true else if (eq(a, "--no-audio")) opt.audio = false else if (eq(a, "--hud")) opt.hud = true else if (eq(a, "--no-hud")) opt.hud = false else if (eq(a, "--data-dir")) opt.data_dir = try value(args, &i) else if (eq(a, "--headless-frames")) opt.frames = try std.fmt.parseUnsigned(u64, try value(args, &i), 10) else return error.UnknownOption;
     }
     if (opt.path.len == 0) return error.MissingPath;
+    if (opt.logs and opt.frames != null) return error.LogsRequireTerminal;
     opt.console = console orelse detect(opt.path) orelse return error.UnknownConsole;
     return .{ .play = opt };
 }
@@ -68,6 +74,9 @@ test "extension detection and override" {
     try std.testing.expectEqual(render.Scale.auto, (try parse(&.{"game.p8"})).play.scale);
     try std.testing.expectEqual(Console.tic80, (try parse(&.{"game.TIC.png"})).play.console);
     try std.testing.expectEqual(Console.pico8, (try parse(&.{ "--console", "pico8", "--", "-game" })).play.console);
+    try std.testing.expect((try parse(&.{ "--watch", "--logs", "-", "game.p8" })).play.logs);
+    try std.testing.expectError(error.InvalidLogSource, parse(&.{ "--logs", "file", "game.p8" }));
+    try std.testing.expectError(error.LogsRequireTerminal, parse(&.{ "--headless-frames", "1", "--logs", "-", "game.tic" }));
     try std.testing.expectError(error.InvalidBackend, parse(&.{ "--backend", "bad", "game.tic" }));
     try std.testing.expectError(error.MissingValue, parse(&.{"--headless-frames"}));
 }

@@ -78,7 +78,7 @@ const Raster = struct {
 };
 const os = builtin.target.os.tag;
 const has_shm = builtin.link_libc and (os == .macos or os == .linux);
-pub const delete_images = "\x1b_Ga=d,d=A,q=2\x1b\\";
+pub const delete_images = "\x1b_Ga=d,d=I,i=1,q=2\x1b\\";
 var serial = std.atomic.Value(u32).init(0);
 /// Kitty unlinks consumed objects. Limit outstanding objects if a terminal stops reading.
 pub const Shared = struct {

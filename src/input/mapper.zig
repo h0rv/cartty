@@ -4,7 +4,7 @@ const Holds = @import("legacy_hold.zig").Holds;
 const Viewport = @import("../render/geometry.zig").Viewport;
 pub const Input = @import("../vm/backend.zig").Input;
 
-pub const Actions = struct { quit: bool = false, reload: bool = false, mute: bool = false, hud: bool = false };
+pub const Actions = struct { quit: bool = false, reload: bool = false, mute: bool = false, hud: bool = false, log_pages: i16 = 0 };
 const Button = enum(u4) { left, right, up, down, a, b, x, y, pause };
 fn bit(b: Button) u16 {
     return @as(u16, 1) << @backingInt(b);
@@ -46,6 +46,10 @@ pub const Mapper = struct {
         self.commands.expire(now_ms);
     }
     pub fn key(self: *Mapper, k: vx.Key, pressed: bool, legacy: bool, now_ms: i64) void {
+        if (pressed and k.mods.eql(.{})) {
+            if (k.codepoint == vx.Key.page_up) self.actions.log_pages -|= 1;
+            if (k.codepoint == vx.Key.page_down) self.actions.log_pages +|= 1;
+        }
         if (k.is_repeat and !legacy) return;
         const cp = if (k.codepoint >= 'A' and k.codepoint <= 'Z') k.codepoint + 32 else k.codepoint;
         for (shortcuts, 0..) |shortcut, i| {

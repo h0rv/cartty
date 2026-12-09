@@ -345,15 +345,21 @@ int rrectfill(lua_State *L){
 }
 
 // The Unix player renders on /dev/tty. Never mix cart text into that display.
-static void logCartText(const std::string& text) {
+static void logCartText(const std::string& text, Vm* printhVm = nullptr) {
 #ifndef _WIN32
     static const bool captured = !isatty(STDOUT_FILENO);
+#else
+    constexpr bool captured = false;
+#endif
+    const bool notify = printhVm && printhVm->onPrinth;
+    if (!captured && !notify) return;
+    auto line = charset::pico8_to_utf8(text);
+    if (notify) printhVm->onPrinth(printhVm->printhContext, line.data(), line.size());
     if (captured) {
-        const auto line = charset::pico8_to_utf8(text) + '\n';
+        line += '\n';
         std::fwrite(line.data(), 1, line.size(), stdout);
         std::fflush(stdout);
     }
-#endif
 }
 
 int print(lua_State *L){
@@ -1212,7 +1218,7 @@ int printh(lua_State *L) {
     if (lua_isstring(L, 1)){
         size_t len;
         const char *str = lua_tolstring(L, 1, &len);
-        logCartText(std::string(str, len));
+        logCartText(std::string(str, len), _vmForLuaApi);
     }
     return 0;
 }

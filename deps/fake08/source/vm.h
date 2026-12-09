@@ -79,6 +79,8 @@ class Vm {
 
     // void UpdateAndDraw();
     bool Step();
+    void (*onPrinth)(void*, const char*, size_t) = nullptr;
+    void* printhContext = nullptr;
     bool hasCartRequest() const { return _cartChangeQueued; }
     const std::string& requestedCart() const { return _nextCartKey; }
     void fillMono(short* out, size_t size) { _audio->FillMonoAudioBuffer(out, 0, size); }

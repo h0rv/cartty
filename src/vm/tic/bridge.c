@@ -15,6 +15,8 @@
 
 typedef struct {
     tic80 *tic;
+    cartty_log_callback log;
+    void *log_context;
     char *data_dir;
     char save_name[33];
     tic_persistent saved;
@@ -30,6 +32,10 @@ static _Thread_local Backend *owner;
 static void on_error(const char *message) {
     if (owner && !owner->error[0])
         snprintf(owner->error, sizeof(owner->error), "%s", message && *message ? message : "TIC-80 script error");
+}
+static void on_trace(const char *text, u8 color) {
+    (void)color;
+    if (owner && owner->log && text) owner->log(owner->log_context, text, strlen(text));
 }
 static void on_cart_exit(void) { if (owner) owner->exited = 1; }
 
@@ -84,12 +90,18 @@ void *cartty_tic_create(const char *data_dir) {
     }
     return b;
 }
+void cartty_tic_set_log_sink(void *handle, cartty_log_callback callback, void *context) {
+    Backend *b = handle;
+    if (!b) return;
+    b->log = callback;
+    b->log_context = context;
+}
 int cartty_tic_load(void *handle, const unsigned char *bytes, size_t n, const char *path) {
     (void)path; /* Moving or renaming a cart must not invalidate its save. */
     Backend *b = handle;
     if (!b || !flush_pmem(b)) return 0;
     close_vm(b);
-    *b = (Backend){.data_dir = b->data_dir};
+    *b = (Backend){.data_dir = b->data_dir, .log = b->log, .log_context = b->log_context};
     unsigned char *allocation = NULL;
     if (!cartty_tic_unpack(&bytes, &n, &allocation)) {
         strcpy(b->error, "Invalid or empty TIC-80 cartridge");
@@ -102,6 +114,7 @@ int cartty_tic_load(void *handle, const unsigned char *bytes, size_t n, const ch
         strcpy(b->error, "Unable to create TIC-80 VM");
         return 0;
     }
+    b->tic->callback.trace = on_trace;
     b->tic->callback.error = on_error;
     b->tic->callback.exit = on_cart_exit;
     owner = b;

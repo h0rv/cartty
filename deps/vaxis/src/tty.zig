@@ -335,6 +335,8 @@ pub const PosixTty = struct {
 pub const WindowsTty = struct {
     stdin: windows.HANDLE,
     stdout: windows.HANDLE,
+    owns_stdin: bool = false,
+    owns_stdout: bool = false,
     input_stop: windows.HANDLE,
 
     initial_codepage: c_uint,
@@ -376,15 +378,49 @@ pub const WindowsTty = struct {
         .ENABLE_LVB_GRID_WORLDWIDE = 1, // enables reverse video and underline
     };
 
+    const Stream = enum(i32) { input = -10, output = -11 }; // GetStdHandle IDs
+    const Console = struct { handle: windows.HANDLE, owned: bool };
+
+    fn consoleHandle(stream: Stream, standard: ?windows.HANDLE) !Console {
+        if (standard) |handle| {
+            var count: windows.DWORD = undefined;
+            var info: CONSOLE_SCREEN_BUFFER_INFO = undefined;
+            const usable = switch (stream) {
+                .input => GetNumberOfConsoleInputEvents(handle, &count),
+                .output => GetConsoleScreenBufferInfo(handle, &info),
+            };
+            if (usable != .FALSE) return .{ .handle = handle, .owned = false };
+        }
+
+        // Use the Win32 device namespace, not a path relative to the cwd. Never
+        // replace the process standard handle: the caller may still need its pipe.
+        const name: windows.LPCWSTR = switch (stream) {
+            .input => std.unicode.utf8ToUtf16LeStringLiteral("\\\\.\\CONIN$"),
+            .output => std.unicode.utf8ToUtf16LeStringLiteral("\\\\.\\CONOUT$"),
+        };
+        const access: windows.ACCESS_MASK = .{ .GENERIC = .{ .READ = true, .WRITE = true } };
+        const share: windows.FILE.SHARE = .{ .READ = true, .WRITE = true };
+        const handle = CreateFileW(name, access, share, null, 3, 0, null); // OPEN_EXISTING, non-inheritable
+        if (handle == windows.INVALID_HANDLE_VALUE) return switch (windows.GetLastError()) {
+            .FILE_NOT_FOUND, .PATH_NOT_FOUND, .INVALID_HANDLE => error.NotATerminal,
+            .ACCESS_DENIED => error.AccessDenied,
+            else => |err| windows.unexpectedError(err),
+        };
+        return .{ .handle = handle, .owned = true };
+    }
+
     pub fn init(io: std.Io, buffer: []u8) !WindowsTty {
-        const stdin: std.Io.File = .stdin();
-        const stdout: std.Io.File = .stdout();
+        const stdin = try consoleHandle(.input, GetStdHandle(.input));
+        errdefer if (stdin.owned) windows.CloseHandle(stdin.handle);
+        const stdout = try consoleHandle(.output, GetStdHandle(.output));
+        errdefer if (stdout.owned) windows.CloseHandle(stdout.handle);
         const input_stop = CreateEventW(null, .TRUE, .FALSE, null) orelse
             return windows.unexpectedError(windows.GetLastError());
         errdefer windows.CloseHandle(input_stop);
 
         // get initial modes
         const initial_output_codepage = GetConsoleOutputCP();
+        if (initial_output_codepage == 0) return windows.unexpectedError(windows.GetLastError());
         const initial_input_mode = try getConsoleMode(CONSOLE_MODE_INPUT, stdin.handle);
         const initial_output_mode = try getConsoleMode(CONSOLE_MODE_OUTPUT, stdout.handle);
 
@@ -400,11 +436,13 @@ pub const WindowsTty = struct {
         var self: WindowsTty = .{
             .stdin = stdin.handle,
             .stdout = stdout.handle,
+            .owns_stdin = stdin.owned,
+            .owns_stdout = stdout.owned,
             .input_stop = input_stop,
             .initial_codepage = initial_output_codepage,
             .initial_input_mode = initial_input_mode,
             .initial_output_mode = initial_output_mode,
-            .tty_writer = .initStreaming(stdout, io, buffer),
+            .tty_writer = .initStreaming(.{ .handle = stdout.handle, .flags = .{ .nonblocking = false } }, io, buffer),
         };
 
         // VT input alone loses key releases and modifier keys. Win32-input-mode
@@ -423,7 +461,13 @@ pub const WindowsTty = struct {
         output.interface.writeAll("\x1b[?9001l") catch {};
         self.restoreMode();
         windows.CloseHandle(self.input_stop);
-        // stdin/stdout are borrowed process handles.
+        if (self.owns_stdin) windows.CloseHandle(self.stdin);
+        if (self.owns_stdout) windows.CloseHandle(self.stdout);
+        if (!builtin.is_test) {
+            if (global_tty) |*tty| {
+                if (tty.input_stop == self.input_stop) global_tty = null;
+            }
+        }
     }
 
     pub fn restoreMode(self: *const WindowsTty) void {
@@ -476,7 +520,8 @@ pub const WindowsTty = struct {
     }
 
     pub fn read(self: *const WindowsTty, buf: []u8) !usize {
-        return posix.read(self.fd, buf);
+        const input: std.Io.File = .{ .handle = self.stdin, .flags = .{ .nonblocking = false } };
+        return input.readStreaming(self.tty_writer.io, &.{buf});
     }
 
     pub fn resetInput(self: *WindowsTty) !void {
@@ -1011,6 +1056,9 @@ pub const WindowsTty = struct {
 
     pub const PINPUT_RECORD = *INPUT_RECORD;
 
+    extern "kernel32" fn GetStdHandle(Stream) callconv(.winapi) ?windows.HANDLE;
+    extern "kernel32" fn GetNumberOfConsoleInputEvents(windows.HANDLE, *windows.DWORD) callconv(.winapi) windows.BOOL;
+    extern "kernel32" fn CreateFileW(windows.LPCWSTR, windows.ACCESS_MASK, windows.FILE.SHARE, ?*windows.SECURITY_ATTRIBUTES, windows.DWORD, windows.DWORD, ?windows.HANDLE) callconv(.winapi) windows.HANDLE;
     extern "kernel32" fn CreateEventW(?*windows.SECURITY_ATTRIBUTES, windows.BOOL, windows.BOOL, ?windows.LPCWSTR) callconv(.winapi) ?windows.HANDLE;
     extern "kernel32" fn SetEvent(windows.HANDLE) callconv(.winapi) windows.BOOL;
     extern "kernel32" fn ResetEvent(windows.HANDLE) callconv(.winapi) windows.BOOL;
@@ -1237,6 +1285,32 @@ test "console errors distinguish interruption from permanent failures" {
     try std.testing.expectEqual(error.InvalidHandle, WindowsTty.inputError(.INVALID_HANDLE));
     try std.testing.expectEqual(error.AccessDenied, WindowsTty.inputError(.ACCESS_DENIED));
     try std.testing.expectEqual(error.SystemResources, WindowsTty.inputError(.NO_SYSTEM_RESOURCES));
+}
+
+test "Windows borrows console handles without consuming or closing redirected pipes" {
+    if (builtin.os.tag != .windows) return error.SkipZigTest;
+    if (WindowsTty.GetConsoleOutputCP() == 0) return error.SkipZigTest; // No attached console.
+    const api = struct {
+        extern "kernel32" fn CreatePipe(*windows.HANDLE, *windows.HANDLE, ?*windows.SECURITY_ATTRIBUTES, windows.DWORD) callconv(.winapi) windows.BOOL;
+    };
+    var reader: windows.HANDLE = undefined;
+    var writer: windows.HANDLE = undefined;
+    if (api.CreatePipe(&reader, &writer, null, 0) == .FALSE) return windows.unexpectedError(windows.GetLastError());
+    defer windows.CloseHandle(reader);
+    defer windows.CloseHandle(writer);
+    const sink: std.Io.File = .{ .handle = writer, .flags = .{ .nonblocking = false } };
+    try sink.writeStreamingAll(std.testing.io, "p");
+    for ([_]WindowsTty.Stream{ .input, .output }, [_]windows.HANDLE{ reader, writer }) |stream, other| {
+        const device = try WindowsTty.consoleHandle(stream, other);
+        try std.testing.expect(device.owned and device.handle != other);
+        defer windows.CloseHandle(device.handle);
+        const borrowed = try WindowsTty.consoleHandle(stream, device.handle);
+        try std.testing.expect(!borrowed.owned and borrowed.handle == device.handle);
+    }
+    const source: std.Io.File = .{ .handle = reader, .flags = .{ .nonblocking = false } };
+    var byte: [1]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 1), try source.readStreaming(std.testing.io, &.{&byte}));
+    try std.testing.expectEqualStrings("p", &byte);
 }
 
 test "Windows input wait is interruptible without a console response" {

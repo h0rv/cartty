@@ -1,4 +1,26 @@
 pub const Size = struct { cols: u16, rows: u16, xpixel: u16 = 0, ypixel: u16 = 0 };
+/// Renderer-owned area, measured in zero-based terminal cells.
+pub const Region = struct {
+    col: u16 = 0,
+    row: u16 = 0,
+    cols: u16,
+    rows: u16,
+
+    pub fn full(size: Size) Region {
+        return .{ .cols = size.cols, .rows = size.rows };
+    }
+
+    pub fn clipped(rect: Region, size: Size) Region {
+        return .{ .col = @min(rect.col, size.cols), .row = @min(rect.row, size.rows), .cols = @min(rect.cols, size.cols -| rect.col), .rows = @min(rect.rows, size.rows -| rect.row) };
+    }
+};
+
+/// Absolute pixel edge of a cell, using the same fallback as viewport().
+pub fn pixelEdge(cell: u16, cells: u16, pixels: u16, fallback: u16) u32 {
+    if (pixels == 0) return @as(u32, cell) * fallback;
+    return @as(u32, pixels) * cell / @max(1, cells);
+}
+
 pub const Scale = enum { auto, integer, fit };
 
 /// Raster protocols can preserve whole cartridge pixels. Text backends need
