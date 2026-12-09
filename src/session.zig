@@ -23,6 +23,12 @@ pub const Session = struct {
         // A cart controls its error string; never emit its control sequences on the TTY.
         for (reason[0..n], s.error_buf[0..n]) |c, *out| out.* = if (c >= 32 and c < 127) c else ' ';
         s.message = s.error_buf[0..n];
+        // Interactive watch keeps running, so main won't print this failure.
+        if (@import("builtin").os.tag != .windows and s.opts.watch and s.opts.frames == null and
+            !(std.Io.File.stderr().isTty(s.io) catch true))
+        {
+            std.debug.print("cartty: {s}\n", .{s.message});
+        }
     }
     pub fn reload(s: *Session) !void {
         if (s.vm) |vm| vm.deinit();

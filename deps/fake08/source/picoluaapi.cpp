@@ -4,6 +4,9 @@
 #include <vector>
 #include <tuple>
 #include <cstdio>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 using namespace std;
 
 #include "picoluaapi.h"
@@ -341,6 +344,18 @@ int rrectfill(lua_State *L){
     return 0;
 }
 
+// The Unix player renders on /dev/tty. Never mix cart text into that display.
+static void logCartText(const std::string& text) {
+#ifndef _WIN32
+    static const bool captured = !isatty(STDOUT_FILENO);
+    if (captured) {
+        const auto line = charset::pico8_to_utf8(text) + '\n';
+        std::fwrite(line.data(), 1, line.size(), stdout);
+        std::fflush(stdout);
+    }
+#endif
+}
+
 int print(lua_State *L){
     int numArgs = lua_gettop(L);
     if (numArgs == 0){
@@ -374,6 +389,7 @@ int print(lua_State *L){
     }
 
     std::string str = std::string(charArray, len);
+    logCartText(str);
 
     if (numArgs < 2) {
         newx = print(str);
@@ -1194,10 +1210,9 @@ int dset(lua_State *L) {
 
 int printh(lua_State *L) {
     if (lua_isstring(L, 1)){
-        const char * str = "";
-        str = lua_tolstring(L, 1, nullptr);
-        std::string utf8str = charset::pico8_to_utf8(str);
-        Logger_Write("%s\n", utf8str.c_str());
+        size_t len;
+        const char *str = lua_tolstring(L, 1, &len);
+        logCartText(std::string(str, len));
     }
     return 0;
 }

@@ -82,6 +82,8 @@ class PtySmoke(unittest.TestCase):
         ignore_hup: bool = False,
         supervised: bool = True,
         audio: bool = False,
+        stdout: int | None = None,
+        stderr: int | None = None,
     ) -> Path:
         self.fixture = ROOT / "tests/fixtures" / f"{fixture}.{suffix}"
         cart = self.home / self.fixture.name
@@ -100,8 +102,8 @@ class PtySmoke(unittest.TestCase):
                 cart,
             ],
             stdin=self.slave,
-            stdout=self.slave,
-            stderr=self.slave,
+            stdout=self.slave if stdout is None else stdout,
+            stderr=self.slave if stderr is None else stderr,
             preexec_fn=take_terminal_ignoring_hup if ignore_hup else take_terminal,
             cwd=self.home,
             env={**os.environ, "TERM": "xterm-256color", "HOME": str(self.home)},
@@ -186,6 +188,24 @@ class PtySmoke(unittest.TestCase):
         self.expect(b"2;0;228;54")
         os.write(self.master, b"\x11")
         self.restored()
+
+    def test_pico_watch_with_redirected_streams(self) -> None:
+        out = self.home / "stdout"
+        err = self.home / "stderr"
+        with out.open("wb") as stdout, err.open("wb") as stderr:
+            self.launch(
+                "p8", "--watch", fixture="stream-check",
+                stdout=stdout.fileno(), stderr=stderr.fileno(),
+            )
+        self.assertEqual(out.read_bytes(), b"host message\nscreen message\n")
+        self.assertEqual(err.read_bytes(), b"")
+        os.write(self.master, b"c")
+        self.expect(b"Error in main loop")
+        os.write(self.master, b"\x11")
+        self.restored()
+        (diagnostic,) = err.read_bytes().splitlines()
+        self.assertIn(b"missing_after_input", diagnostic)
+        self.assertNotIn(b"\x1b", diagnostic)
 
     def test_inherited_ignored_sighup_restores_terminal(self) -> None:
         self.launch("p8", ignore_hup=True)

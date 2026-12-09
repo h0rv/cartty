@@ -39,6 +39,14 @@ cartty game.p8
 
 Use the path to your cartridge. Press Ctrl+Q to quit.
 
+On macOS and Linux, Cartty reads input and draws frames on its controlling terminal (`/dev/tty`). To capture PICO-8 output while playing, redirect the standard streams:
+
+```sh
+cartty game.p8 >cart.out 2>cart.err
+```
+
+When stdout is a pipe or file, `printh` writes its message there and `print` writes a copy of the text it draws. Each call flushes stdout, so a watcher can read the line before the game exits. When stdout is a terminal, `print` only draws in the game and `printh` stays silent. Cart failures go to stderr. With `--watch`, Cartty keeps showing the error in the game and also reports it once to redirected stderr.
+
 ## Display modes
 
 Cartty tries Kitty graphics first, then Sixel. If your terminal supports neither, you get solid quadrant characters.
