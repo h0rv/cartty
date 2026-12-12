@@ -1,6 +1,6 @@
 .{
     .name = .cartty,
-    .version = "0.2.0",
+    .version = "0.3.0",
     .fingerprint = 0x6bb45f5b79176380,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{ .vaxis = .{ .path = "deps/vaxis" } },

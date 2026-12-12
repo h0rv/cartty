@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
     const all_langs = b.option(bool, "tic80-all-langs", "Include additional TIC-80 scripting languages") orelse true;
     const vaxis = b.dependency("vaxis", .{ .target = target, .optimize = optimize }).module("vaxis");
     const versions = b.addOptions();
-    versions.addOption([]const u8, "summary", "cartty 0.2.0 | fake-08 814991a | TIC-80 1.4.1 | libvaxis 0.6.0 | miniaudio 0.11.26\n");
+    versions.addOption([]const u8, "summary", "cartty 0.3.0 | fake-08 814991a | TIC-80 1.4.1 | libvaxis 0.6.0 | miniaudio 0.11.26\n");
     const exe = b.addExecutable(.{ .name = "cartty", .root_module = b.createModule(.{ .root_source_file = b.path("src/main.zig"), .target = target, .optimize = optimize }) });
     const unit = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("src/unit_tests.zig"), .target = target, .optimize = optimize }) });
     const native_tic = tic.library(b, all_langs, optimize);

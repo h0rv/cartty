@@ -20,6 +20,7 @@ fn run(init: std.process.Init) !u8 {
     switch (command) {
         .help => try std.Io.File.stdout().writeStreamingAll(init.io, cli.usage),
         .version => try std.Io.File.stdout().writeStreamingAll(init.io, @import("versions").summary),
+        .doctor => try @import("doctor.zig").run(init),
         .play => |opts| {
             const data: [:0]const u8 = opts.data_dir orelse blk: {
                 const env = init.environ_map;

@@ -32,6 +32,7 @@ src/
 ├── render/
 │   ├── renderer.zig         # Capability negotiation, viewport aspect math, frame hashing
 │   ├── kitty.zig            # Kitty Graphics (t=s local shm + t=d chunked fallback)
+│   ├── iterm.zig            # OSC 1337 inline PNG images
 │   ├── sixel.zig            # Sixel encoder (indexed/quantized)
 │   ├── halfblock.zig        # Truecolor Unicode half-block (▀) fallback via libvaxis
 │   └── hud.zig              # Optional 1-row status bar (FPS, console, backend, errors)
@@ -87,7 +88,7 @@ Each backend implements: `init`, `deinit`, `loadCart(bytes, path)`, `step(input)
 Probe via `libvaxis` at startup—never branch on `$TERM`:
 1. Kitty Graphics (`a=q`), plus local POSIX shm eligibility (non-SSH, non-tmux, Unix).
 2. Kitty Keyboard (`CSI ? u`), Synchronized Output (`DEC 2026`), In-Band Resize (`DEC 2048`), Truecolor, and Sixel (`DA1` attr `4`).
-3. Automatic mode uses Kitty Graphics when available and quadrants otherwise. Sixel requires an explicit backend choice.
+3. Automatic mode prefers Kitty Graphics, then OSC 1337 in direct iTerm2 or WezTerm sessions, then quadrants. Sixel requires an explicit backend choice.
 
 ### Viewport Geometry
 - Read cell `(cols, rows)` and pixel `(xpixel, ypixel)` dimensions from `libvaxis` / `TIOCGWINSZ`.
@@ -100,6 +101,7 @@ Probe via `libvaxis` at startup—never branch on `$TERM`:
   - Always set `q=2` (quiet mode) so `OK` replies don't flood stdin.
   - Use POSIX `shm_open` (`t=s`) locally on Linux/macOS; fall back to 4096-byte base64 chunks (`t=d`, optional zlib `o=z` over SSH) on remote/Windows.
   - Position with `CUP` on the alt screen. At known, supported pixel sizes, resample to the exact output raster without blending and omit `c=`/`r=` so the terminal does not stretch the result to cell boundaries. Otherwise use the native frame with cell placement.
+- **OSC 1337 (`iterm.zig`):** Send a PNG at the cartridge resolution and set its display size in terminal cells. Use `--backend iterm` in editors with inline images enabled.
 - **Sixel (`sixel.zig`):** RLE-encoded integer-scaled output using the console's 16/32-color palette directly.
 - **Half-Block (`halfblock.zig`):** `▀` (U+2580) cells (FG = top pixel, BG = bottom pixel) rendered via `libvaxis` cell diffing, with nearest-neighbor scaling when the terminal is smaller than native half-block size.
 - **Quadrant (`quadrant.zig`):** Sample a 2×2 tile for each cell and choose a solid block glyph with up to two cartridge colors.
@@ -127,10 +129,11 @@ On every exit path (quit, `SIGINT`, `SIGTERM`, cart error, Zig panic): delete Ki
 ## 6. CLI, Hot Reload & `phase8` Compatibility
 
 ```text
+cartty doctor                             Check graphics, input and audio
 cartty [options] <cart.p8 | cart.p8.png | cart.tic | cart.tic.png>
 
   --console <auto|pico8|tic80>             Override console detection
-  --backend <auto|kitty|sixel|quadrant|halfblock|compare>
+  --backend <auto|kitty|iterm|sixel|quadrant|halfblock|compare>
   --scale <auto|integer|fit>               Optional display override
   --logs -                                 Read log lines from stdin beside the playable cartridge
   --watch                                  Hot-reload on file save (keeps running on script errors)

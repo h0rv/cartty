@@ -18,8 +18,35 @@ pub const Capabilities = packed struct(u16) {
     sixel: bool = false,
     pixel_mouse: bool = false,
     local_shm: bool = false,
-    padding: u8 = 0,
+    iterm: bool = false,
+    padding: u7 = 0,
 };
+// OSC 1337 has no universal capability query. Only infer it for a direct
+// session. Editor terminals can disable image support independently.
+fn inferIterm(env: *const std.process.Environ.Map) bool {
+    const program = env.get("TERM_PROGRAM") orelse return false;
+    if (!std.mem.eql(u8, program, "iTerm.app") and !std.mem.eql(u8, program, "WezTerm")) return false;
+    const term = env.get("TERM") orelse "";
+    if (std.mem.startsWith(u8, term, "screen") or std.mem.startsWith(u8, term, "tmux")) return false;
+    for ([_][]const u8{ "TMUX", "STY", "ZELLIJ", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY" }) |key| {
+        if (env.contains(key)) return false;
+    }
+    return true;
+}
+
+test "only infer inline images for known direct terminals" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("TERM_PROGRAM", "vscode");
+    try std.testing.expect(!inferIterm(&env));
+    try env.put("TERM_PROGRAM", "WezTerm");
+    try std.testing.expect(inferIterm(&env));
+    try env.put("TERM_PROGRAM", "iTerm.app");
+    try std.testing.expect(inferIterm(&env));
+    try env.put("TMUX", "session");
+    try std.testing.expect(!inferIterm(&env));
+}
+
 pub const Actions = mapping.Actions;
 const Event = union(enum) { press: vx.Key, release: vx.Key, mouse: vx.Mouse, leave, blur, resize: vx.Winsize };
 const Queue = vx.Queue(Event, 512);
@@ -85,6 +112,7 @@ pub const Terminal = struct {
         };
         self.probed.set(io); // Ignore replies arriving after the startup deadline.
         self.caps = @bitCast(self.found.load(.acquire));
+        self.caps.iterm = inferIterm(env);
         self.caps.local_shm = self.caps.local_shm and self.caps.kitty_graphics and local;
         // Windows reports mouse coordinates from native INPUT_RECORDs in cells.
         // With no measured pixel size the renderer only estimates cell metrics.
@@ -125,6 +153,15 @@ pub const Terminal = struct {
     }
     fn updateSize(self: *Terminal, ws: vx.Winsize) void {
         self.size = .{ .rows = ws.rows, .cols = ws.cols, .xpixel = ws.x_pixel, .ypixel = ws.y_pixel };
+    }
+    pub fn renderCaps(self: *const Terminal) @import("render/renderer.zig").Capabilities {
+        return .{
+            .kitty = self.caps.kitty_graphics,
+            .iterm = self.caps.iterm,
+            .sixel = self.caps.sixel,
+            .local_shm = self.caps.local_shm,
+            .sync_output = self.caps.sync,
+        };
     }
     pub fn legacyInput(self: *const Terminal) bool {
         return !windows and !self.caps.kitty_keyboard;

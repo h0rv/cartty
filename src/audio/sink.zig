@@ -2,6 +2,7 @@ const std = @import("std");
 const Ring = @import("ring_buffer.zig").Ring;
 const Device = opaque {};
 extern fn cartty_audio_open(rate: u32, channels: u8, state: *State) ?*Device;
+extern fn cartty_audio_probe(rate: u32, channels: u8) c_int;
 extern fn cartty_audio_start(device: *Device) c_int;
 extern fn cartty_audio_stop(device: *Device) c_int;
 extern fn cartty_audio_close(device: *Device) void;
@@ -20,6 +21,10 @@ export fn cartty_audio_render(state: *State, samples: [*]i16, frames: u32) void 
 pub const Sink = struct {
     allocator: std.mem.Allocator,
     playback: ?struct { device: *Device, state: *State } = null,
+
+    pub fn available(spec: anytype) bool {
+        return cartty_audio_probe(spec.sample_rate, spec.channels) != 0;
+    }
 
     /// Pass vm.frameSpec() directly. A missing device is not a cart error.
     pub fn init(gpa: std.mem.Allocator, spec: anytype, no_audio: bool) !Sink {

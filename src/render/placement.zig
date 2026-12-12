@@ -10,7 +10,7 @@ fn yEdge(size: Size, row: u16) u32 {
     return geo.pixelEdge(row, size.rows, if (kitty.natural(size)) size.ypixel else 0, 16);
 }
 
-pub const Medium = enum { kitty, sixel, text };
+pub const Medium = enum { kitty, iterm, sixel, text };
 
 /// Fit within the region, then translate the CUP and mouse rectangles back
 /// to terminal coordinates. Use absolute cell edges for fractional cell sizes.

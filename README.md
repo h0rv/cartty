@@ -59,7 +59,11 @@ The log appears on the left, or below the game in a narrow terminal. Closing the
 
 ## Display modes
 
-Cartty uses Kitty graphics when available. Otherwise it draws the game with quadrant characters. To use Sixel, select `--backend sixel`.
+Run `cartty doctor` to check which display mode Cartty will use, how it reads keyboard and mouse input, and whether it can open an audio device. You do not need a cartridge.
+
+Cartty tries Kitty graphics first. In a direct iTerm2 or WezTerm session, it can also send inline PNG images using OSC 1337. Otherwise it draws the game with quadrant characters.
+
+In VS Code or Cursor, enable `terminal.integrated.enableImages` and run `cartty --backend iterm game.p8`. Cartty cannot tell whether the editor has images enabled. If the game area stays blank, try `--backend quadrant`.
 
 <details>
 <summary>Kitty graphics (pixels)</summary>

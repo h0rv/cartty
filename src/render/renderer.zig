@@ -1,6 +1,7 @@
 const std = @import("std");
 const geo = @import("geometry.zig");
 pub const kitty = @import("kitty.zig");
+const iterm = @import("iterm.zig");
 const sixel = @import("sixel.zig");
 const halfblock = @import("halfblock.zig");
 const quadrant = @import("quadrant.zig");
@@ -11,11 +12,11 @@ const placement = @import("placement.zig");
 pub const Viewport = geo.Viewport;
 pub const Scale = geo.Scale;
 pub const viewport = geo.viewport;
-pub const Backend = enum { auto, kitty, sixel, halfblock, quadrant, compare };
-pub const Capabilities = struct { kitty: bool = false, sixel: bool = false, local_shm: bool = false, sync_output: bool = false };
+pub const Backend = enum { auto, kitty, iterm, sixel, halfblock, quadrant, compare };
+pub const Capabilities = struct { kitty: bool = false, iterm: bool = false, sixel: bool = false, local_shm: bool = false, sync_output: bool = false };
 pub const Options = struct { backend: Backend = .auto, scale: Scale = .auto, status: ?[]const u8 = null, region: ?Region = null };
 pub fn selectBackend(caps: Capabilities, requested: Backend) Backend {
-    return if (requested != .auto) requested else if (caps.kitty) .kitty else .quadrant;
+    return if (requested != .auto) requested else if (caps.kitty) .kitty else if (caps.iterm) .iterm else .quadrant;
 }
 
 /// Absolute rectangle for pointer hit testing. In compare mode use the
@@ -26,6 +27,7 @@ pub fn activeViewport(caps: Capabilities, size: Size, opts: Options, w: u16, h: 
     area.rows -|= @intFromBool(opts.status != null);
     const medium: placement.Medium = switch (selectBackend(caps, opts.backend)) {
         .kitty => .kitty,
+        .iterm => .iterm,
         .sixel => .sixel,
         .halfblock, .quadrant => .text,
         else => unreachable,
@@ -70,6 +72,7 @@ fn imageBound(caps: Capabilities, size: Size, opts: Options, w: u16, h: u16) u64
             break :blk total;
         },
         .auto => unreachable,
+        .iterm => iterm.packetBound(w, h),
         .kitty => kitty.packetBound(kitty.natural(size), v, w, h),
         .halfblock, .quadrant => @as(u64, v.cols) * v.rows * 64,
         .sixel => 1024 + ((@as(u64, v.height) + 5) / 6) * (1 + 32 * (5 + @min(v.width, @as(u64, w) * 8 + (@as(u64, v.width) / 255) * 5))),
@@ -132,6 +135,7 @@ pub const Renderer = struct {
             },
             .auto => unreachable,
             .kitty => try kitty.encode(&out, &r.shared, caps.local_shm, kitty.natural(size), v, w, h, rgb),
+            .iterm => try iterm.encode(&out, v, w, h, rgb),
             .sixel => try sixel.encode(&out, v, w, h, rgb),
             .quadrant => try quadrant.encode(&out, v, w, h, rgb, if (same) r.previous[0..rgb.len] else null),
             .halfblock => try halfblock.encode(&out, v, w, h, rgb, if (same) r.previous[0..rgb.len] else null),
@@ -166,6 +170,9 @@ test "automatic selection ignores Sixel unless explicitly requested" {
     try std.testing.expectEqual(Backend.quadrant, selectBackend(caps, .auto));
     try std.testing.expectEqual(Backend.kitty, selectBackend(.{ .sixel = true, .kitty = true }, .auto));
     try std.testing.expectEqual(Backend.sixel, selectBackend(caps, .sixel));
+    try std.testing.expectEqual(Backend.iterm, selectBackend(.{ .iterm = true }, .auto));
+    try std.testing.expectEqual(Backend.kitty, selectBackend(.{ .iterm = true, .kitty = true }, .auto));
+    try std.testing.expectEqual(Backend.iterm, selectBackend(.{ .kitty = true }, .iterm));
 }
 
 test "each backend draws and reports absolute coordinates inside its region" {
@@ -173,7 +180,7 @@ test "each backend draws and reports absolute coordinates inside its region" {
     const caps: Capabilities = .{ .kitty = true, .sixel = true };
     const area: Region = .{ .col = 7, .row = 3, .cols = 21, .rows = 9 };
     const t = std.testing;
-    for ([_]Backend{ .kitty, .sixel, .halfblock, .quadrant, .compare }) |backend| {
+    for ([_]Backend{ .kitty, .iterm, .sixel, .halfblock, .quadrant, .compare }) |backend| {
         const opts: Options = .{ .backend = backend, .region = area, .status = "HUD" };
         var r: Renderer = .{};
         defer r.deinit();
@@ -214,7 +221,7 @@ test "empty and one-cell regions do not emit graphics or labels over the HUD" {
     const caps: Capabilities = .{ .kitty = true, .sixel = true };
     for ([_]Region{ .{ .col = 65535, .row = 65535, .cols = 65535, .rows = 65535 }, .{ .col = 7, .row = 7, .cols = 65535, .rows = 65535 } }) |area| {
         const size: Size = .{ .cols = 8, .rows = 8 };
-        for ([_]Backend{ .compare, .kitty, .sixel, .halfblock, .quadrant }) |backend| {
+        for ([_]Backend{ .compare, .kitty, .iterm, .sixel, .halfblock, .quadrant }) |backend| {
             const opts: Options = .{ .region = area, .backend = backend, .status = "HUD" };
             try std.testing.expectEqual(Viewport{}, activeViewport(caps, size, opts, 1, 1));
             var r: Renderer = .{};
@@ -267,7 +274,7 @@ test "quadrant diffs and repaints on resize using only caller storage" {
 }
 
 test "all backends skip duplicates, repaint after resize and retry a failed encode" {
-    for ([_]Backend{ .halfblock, .quadrant, .sixel, .kitty }) |backend| {
+    for ([_]Backend{ .halfblock, .quadrant, .sixel, .kitty, .iterm }) |backend| {
         const caps: Capabilities = .{ .sync_output = true };
         const opts: Options = .{ .backend = backend };
         var s: Size = .{ .cols = 8, .rows = 4 };
@@ -286,6 +293,7 @@ test "all backends skip duplicates, repaint after resize and retry a failed enco
 }
 test {
     _ = geo;
+    _ = iterm;
     _ = kitty;
     _ = sixel;
     _ = halfblock;

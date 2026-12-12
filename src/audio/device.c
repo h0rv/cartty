@@ -17,7 +17,7 @@ static void render(ma_device *device, void *out, const void *in, ma_uint32 frame
     cartty_audio_render(device->pUserData, out, frames);
 }
 
-ma_device *cartty_audio_open(uint32_t rate, uint8_t channels, void *state) {
+static ma_device *init_device(uint32_t rate, uint8_t channels, void *state) {
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_s16;
     cfg.playback.channels = channels;
@@ -30,9 +30,27 @@ ma_device *cartty_audio_open(uint32_t rate, uint8_t channels, void *state) {
         free(device);
         return NULL;
     }
+    return device;
+}
+
+void cartty_audio_close(ma_device *device) {
+    ma_device_uninit(device);
+    free(device);
+}
+
+int cartty_audio_probe(uint32_t rate, uint8_t channels) {
+    /* A device starts stopped. Never start playback or invoke the callback. */
+    ma_device *device = init_device(rate, channels, NULL);
+    if (!device) return 0;
+    cartty_audio_close(device);
+    return 1;
+}
+
+ma_device *cartty_audio_open(uint32_t rate, uint8_t channels, void *state) {
+    ma_device *device = init_device(rate, channels, state);
+    if (!device) return NULL;
     if (ma_device_start(device) != MA_SUCCESS) {
-        ma_device_uninit(device);
-        free(device);
+        cartty_audio_close(device);
         return NULL;
     }
     return device;
@@ -40,7 +58,3 @@ ma_device *cartty_audio_open(uint32_t rate, uint8_t channels, void *state) {
 
 int cartty_audio_stop(ma_device *device) { return ma_device_stop(device) == MA_SUCCESS; }
 int cartty_audio_start(ma_device *device) { return ma_device_start(device) == MA_SUCCESS; }
-void cartty_audio_close(ma_device *device) {
-    ma_device_uninit(device);
-    free(device);
-}

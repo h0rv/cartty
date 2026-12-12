@@ -86,7 +86,7 @@ pub fn play(s: *Session, init: std.process.Init) !void {
             renderer.invalidate();
             s.reload() catch |err| if (!s.opts.watch and log == null) return err;
         }
-        const caps: render.Capabilities = .{ .kitty = term.caps.kitty_graphics, .sixel = term.caps.sixel, .local_shm = term.caps.local_shm, .sync_output = term.caps.sync };
+        const caps = term.renderCaps();
         const v = render.activeViewport(caps, term.size, .{ .region = region, .backend = backend, .scale = scale, .status = if (hud or (log == null and s.message.len > 0)) "" else null }, spec.width, spec.height);
         const pcm = s.frame(term.input(v, spec.width, spec.height)) catch |err| blk: {
             if (!s.opts.watch and log == null) return err;

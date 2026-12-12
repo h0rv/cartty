@@ -107,6 +107,7 @@ class PtySmoke(unittest.TestCase):
         fixture: str = "pulse",
         auto: bool = False,
         kitty: bool = False,
+        term_program: str = "",
         ignore_hup: bool = False,
         supervised: bool = True,
         audio: bool = False,
@@ -123,6 +124,10 @@ class PtySmoke(unittest.TestCase):
             "--supervise",
             str(0 if pipe_read is None else pipe_read),
         ]
+        env = {**os.environ, "TERM": "xterm-256color", "HOME": str(self.home)}
+        env["TERM_PROGRAM"] = term_program
+        for key in ("TMUX", "STY", "ZELLIJ", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+            env.pop(key, None)
         self.proc = subprocess.Popen(
             [
                 *(supervisor if supervised else []),
@@ -141,7 +146,7 @@ class PtySmoke(unittest.TestCase):
             stderr=self.slave if stderr is None else stderr,
             preexec_fn=take_terminal_ignoring_hup if ignore_hup else take_terminal,
             cwd=self.home,
-            env={**os.environ, "TERM": "xterm-256color", "HOME": str(self.home)},
+            env=env,
         )
         self.addCleanup(self.reap)
         self.expect(b"\x1b[?1049h")
@@ -153,6 +158,9 @@ class PtySmoke(unittest.TestCase):
             # Simulate a graphics terminal that supports direct RGB, not shm.
             self.expect(b"\x1b_Ga=q,i=31")
             os.write(self.master, b"\x1b_Gi=31;OK\x1b\\\x1b[?62;c")
+        elif term_program == "iTerm.app" or "iterm" in options:
+            self.expect(b"\x1b]1337;File=")
+            self.expect(b":iVBORw0KGgo")  # Base64 PNG signature.
         else:
             self.expect(b"\x1b[38;2;")
             if not auto:
@@ -234,6 +242,50 @@ class PtySmoke(unittest.TestCase):
         self.expect(b"\x1b_Ga=T,")
         self.expect(b"s=256,v=256,")
         self.expect(b"pico8 | kitty | ")
+        os.write(self.master, b"\x11")
+        self.restored()
+
+    def test_doctor_restores_terminal_before_reporting(self) -> None:
+        self.proc = subprocess.Popen(
+            [
+                sys.executable,
+                Path(__file__).resolve(),
+                "--supervise",
+                "0",
+                BINARY,
+                "doctor",
+            ],
+            stdin=self.slave,
+            stdout=self.slave,
+            stderr=self.slave,
+            preexec_fn=take_terminal,
+            cwd=self.home,
+            env={**os.environ, "TERM_PROGRAM": "vscode", "TERM": "xterm-256color"},
+        )
+        self.addCleanup(self.reap)
+        self.expect(b"\x1b[?1049h")
+        self.expect(b"\x1b[?1049l")
+        self.expect(b"Display: 80x24 cells")
+        self.expect(b"Graphics (auto): quadrant")
+        self.expect(b"--backend iterm")
+        self.expect(b"Keyboard: legacy")
+        self.expect(b"Mouse: SGR cells")
+        self.expect(b"Audio: default output")
+        self.assertEqual(self.proc.wait(timeout=5), 0)
+
+    def test_iterm_auto_resize_and_restore(self) -> None:
+        self.launch("p8", auto=True, term_program="iTerm.app")
+        self.expect(b"pico8 | iterm | ")
+        self.resize(32, 96)
+        self.expect(b"\x1b[2J")
+        self.expect(b"\x1b]1337;File=")
+        self.expect(b"\x1b[32;1H")
+        os.write(self.master, b"\x11")
+        self.restored()
+
+    def test_editor_can_request_inline_images(self) -> None:
+        self.launch("tic", "--backend", "iterm", auto=True, term_program="vscode")
+        self.expect(b"tic80 | iterm | ")
         os.write(self.master, b"\x11")
         self.restored()
 

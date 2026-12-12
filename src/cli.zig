@@ -4,8 +4,9 @@ const render = @import("render/renderer.zig");
 
 pub const usage =
     \\Usage: cartty [options] <cart.p8 | cart.p8.png | cart.tic | cart.tic.png>
+    \\       cartty doctor           Check graphics, input and audio
     \\  --console auto|pico8|tic80
-    \\  --backend auto|kitty|sixel|halfblock|quadrant|compare
+    \\  --backend auto|kitty|iterm|sixel|halfblock|quadrant|compare
     \\  --scale auto|integer|fit    Optional; normally chosen for your display
     \\  --wasd                      Use WASD movement and K/L actions (TIC X/Y: U/I)
     \\  --watch                     Reload when the cartridge changes
@@ -31,13 +32,14 @@ pub const Options = struct {
     data_dir: ?[:0]const u8 = null,
     frames: ?u64 = null,
 };
-pub const Command = union(enum) { help, version, play: Options };
+pub const Command = union(enum) { help, version, doctor, play: Options };
 fn value(args: []const [:0]const u8, i: *usize) ![:0]const u8 {
     i.* += 1;
     if (i.* >= args.len or args[i.*].len == 0) return error.MissingValue;
     return args[i.*];
 }
 pub fn parse(args: []const [:0]const u8) !Command {
+    if (args.len == 1 and eq(args[0], "doctor")) return .doctor;
     var opt: Options = .{ .console = .pico8, .path = "" };
     var console: ?Console = null;
     var positional = false;
@@ -70,6 +72,11 @@ fn detect(path: []const u8) ?Console {
     for ([_][]const u8{ ".tic", ".tic.png" }) |s| if (std.ascii.endsWithIgnoreCase(path, s)) return .tic80;
     return null;
 }
+test "doctor needs no cartridge and iterm can be selected explicitly" {
+    try std.testing.expect((try parse(&.{"doctor"})) == .doctor);
+    try std.testing.expectEqual(render.Backend.iterm, (try parse(&.{ "--backend", "iterm", "game.tic" })).play.backend);
+}
+
 test "extension detection and override" {
     try std.testing.expectEqual(render.Scale.auto, (try parse(&.{"game.p8"})).play.scale);
     try std.testing.expectEqual(Console.tic80, (try parse(&.{"game.TIC.png"})).play.console);
